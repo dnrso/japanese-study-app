@@ -1,0 +1,227 @@
+.kanji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.kanji-grid > .empty-state {
+  grid-column: 1 / -1;
+}
+
+.kanji-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+}
+
+/* 오답 표시는 복습 선택과 수정 버튼 사이, 한 줄에 둔다. */
+.kanji-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-width: 0;
+}
+
+.kanji-card-head .weak-badge {
+  margin-right: auto;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.weak-badge-label {
+  margin-right: 3px;
+}
+
+/* 카드가 좁아 "오답" 글자 대신 ✕로 줄여 쓴다. */
+.kanji-card-head .weak-badge-label {
+  display: none;
+}
+
+.kanji-card-head .weak-badge::before {
+  content: "✕";
+  margin-right: 2px;
+  font-size: 9px;
+}
+
+.kanji-card-head .kanji-actions {
+  gap: 0;
+}
+
+.kanji-card-head .kanji-actions .row-action-btn,
+.kanji-card-head .kanji-actions .row-delete-btn {
+  width: 23px;
+  height: 23px;
+  min-height: 23px;
+}
+
+.kanji-card-head .review-select-sm {
+  flex: 0 1 auto;
+  min-width: 48px;
+  margin-right: 0;
+}
+
+.kanji-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.kanji-actions .row-action-btn,
+.kanji-actions .row-delete-btn {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  color: var(--muted);
+}
+
+.kanji-actions .row-action-btn:hover,
+.kanji-actions .row-action-btn:focus-visible {
+  color: var(--text);
+}
+
+.kanji-actions .row-delete-btn:hover,
+.kanji-actions .row-delete-btn:focus-visible {
+  color: var(--red-text-strong);
+}
+
+.kanji-card .kanji-char {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 8px;
+  font-size: 56px;
+  line-height: 1.1;
+  font-weight: 800;
+  text-align: center;
+}
+
+.kanji-info {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  justify-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.kanji-info strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.kanji-info p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.kanji-info .link-btn {
+  white-space: nowrap;
+}
+
+.kanji-info .kanji-memo {
+  line-height: 1.5;
+}
+
+.kanji-words {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  justify-items: start;
+}
+
+.kanji-word-list {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kanji-word {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.kanji-word .speaker-btn {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  border-radius: 6px;
+}
+
+.kanji-word .speaker-btn .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.kanji-word-text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kanji-word-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.kanji-word-line strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 800;
+}
+
+.kanji-word-reading {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kanji-word-meaning {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  .kanji-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+  }
+
+  .kanji-card {
+    padding: 10px;
+  }
+
+  .kanji-card .kanji-char {
+    font-size: 48px;
+  }
+}

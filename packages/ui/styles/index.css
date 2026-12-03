@@ -1,6 +1,10 @@
 @import url("./base.css");
 @import url("./layout.css");
 @import url("./components.css");
+@import url("./dialogs.css");
+@import url("./kanji.css");
+@import url("./quiz.css");
+@import url("./settings.css");
 @import url("./pages.css");
 @import url("./notebook.css");
 @import url("./mobile.css");
