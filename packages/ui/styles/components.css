@@ -29,7 +29,7 @@
   flex-direction: column;
   justify-content: center;
   padding: 22px 24px;
-  background: linear-gradient(135deg, #fffdfa 0%, #edf5f0 100%);
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-tint) 100%);
 }
 
 .home-summary h1 {
@@ -201,12 +201,12 @@ h1 {
 
 .badge.red {
   background: var(--red-soft);
-  color: #c65149;
+  color: var(--red-text);
 }
 
 .badge.blue {
   background: var(--blue-soft);
-  color: #4075af;
+  color: var(--blue-text);
 }
 
 .badge.green {
@@ -216,12 +216,12 @@ h1 {
 
 .badge.yellow {
   background: var(--yellow-soft);
-  color: #ad7320;
+  color: var(--yellow-text);
 }
 
 .badge.purple {
   background: var(--purple-soft);
-  color: #7252a0;
+  color: var(--purple-text);
 }
 
 .study-card,
@@ -529,6 +529,7 @@ h1 {
 .word-row-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 5px;
   white-space: nowrap;
 }
@@ -677,11 +678,7 @@ h1 {
 
 .review-select.is-today {
   background: var(--red-soft);
-  color: #cb574f;
-}
-
-.word-row-actions {
-  justify-content: flex-end;
+  color: var(--red-text);
 }
 
 .word-table .word-meaning-col,
@@ -767,15 +764,15 @@ h1 {
 }
 
 .danger-solid-btn {
-  background: #b8433b;
-  border: 1px solid #9e3731;
-  color: #fffdfa;
+  background: var(--red-solid);
+  border: 1px solid var(--red-solid-border);
+  color: var(--on-accent);
 }
 
 .danger-solid-btn:hover {
-  background: #9e3731;
-  border-color: #842b26;
-  color: #fffdfa;
+  background: var(--red-solid-hover);
+  border-color: var(--red-solid-hover-border);
+  color: var(--on-accent);
   transform: translateY(-1px);
 }
 
@@ -785,7 +782,7 @@ h1 {
   border: 1px solid rgba(223, 111, 104, 0.4);
   border-radius: var(--radius-sm);
   background: var(--red-soft);
-  color: #a93b35;
+  color: var(--red-text-strong);
   font-size: 13px;
   font-weight: 750;
   line-height: 1.45;
@@ -869,21 +866,21 @@ h1 {
 }
 
 .app-toast--success {
-  background: #285640;
+  background: var(--success-solid);
   border-color: rgba(255, 253, 250, 0.2);
 }
 
 .app-toast--success .app-toast-dot {
-  background: #9be0b9;
+  background: var(--success-dot);
 }
 
 .app-toast--error {
-  background: #9e3731;
+  background: var(--red-solid-hover);
   border-color: rgba(255, 253, 250, 0.22);
 }
 
 .app-toast--error .app-toast-dot {
-  background: #ffd3cf;
+  background: var(--red-dot);
 }
 
 .app-toast-message {
@@ -899,7 +896,7 @@ h1 {
   padding: 4px 9px;
   border-radius: 7px;
   background: rgba(255, 253, 250, 0.16);
-  color: #fffdfa;
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 850;
   white-space: nowrap;
@@ -931,7 +928,7 @@ h1 {
 
 .app-toast-close:hover {
   background: rgba(255, 253, 250, 0.16);
-  color: #fffdfa;
+  color: var(--on-accent);
 }
 
 .kanji-grid {
@@ -953,17 +950,13 @@ h1 {
   padding: 12px;
 }
 
+/* 오답 표시는 복습 선택과 수정 버튼 사이, 한 줄에 둔다. */
 .kanji-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* 오답 표시는 복습 선택과 수정 버튼 사이, 한 줄에 둔다. */
-.kanji-card-head {
   gap: 3px;
+  min-width: 0;
 }
 
 .kanji-card-head .weak-badge {
@@ -1026,7 +1019,7 @@ h1 {
 
 .kanji-actions .row-delete-btn:hover,
 .kanji-actions .row-delete-btn:focus-visible {
-  color: var(--danger, #c0392b);
+  color: var(--red-text-strong);
 }
 
 .kanji-card .kanji-char {
@@ -1211,7 +1204,7 @@ h1 {
 
 .quiz-card-pool .quiz-card-warn {
   margin: 4px 0 0;
-  color: #c65149;
+  color: var(--red-text);
   font-weight: 750;
 }
 
@@ -1368,7 +1361,7 @@ h1 {
   border: 1px solid var(--accent);
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .quiz-listen-btn:hover {
@@ -1452,7 +1445,7 @@ h1 {
 .word-quiz-choice.wrong {
   border-color: rgba(198, 81, 73, 0.45);
   background: var(--red-soft);
-  color: #c65149;
+  color: var(--red-text);
 }
 
 .word-quiz-feedback {
@@ -1485,7 +1478,7 @@ h1 {
 }
 
 .word-quiz-feedback.wrong strong {
-  color: #c65149;
+  color: var(--red-text);
 }
 
 .word-quiz-feedback .primary-btn {
@@ -1807,24 +1800,24 @@ label {
 
 .caution-btn {
   border-color: rgba(223, 111, 104, 0.45);
-  color: #c65149;
+  color: var(--red-text);
 }
 
 .caution-btn:hover {
   background: var(--red-soft);
   border-color: var(--red);
-  color: #b3463f;
+  color: var(--red-text-strong);
 }
 
 .danger-outline-btn {
   background: transparent;
   border: 1px solid var(--red);
-  color: #c65149;
+  color: var(--red-text);
 }
 
 .danger-outline-btn:hover {
   background: var(--red-soft);
-  color: #b3463f;
+  color: var(--red-text-strong);
 }
 
 .tts-status {
@@ -1832,12 +1825,12 @@ label {
 }
 
 .tts-status.status-ok {
-  color: #166534;
+  color: var(--success-text);
   font-weight: 800;
 }
 
 .tts-status.status-error {
-  color: #b42318;
+  color: var(--red-text-strong);
   font-weight: 800;
 }
 
@@ -1958,7 +1951,7 @@ mark.search-hit {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--red-soft);
-  color: #c65149;
+  color: var(--red-text);
   font-size: 11px;
   font-weight: 800;
   line-height: 1.5;
@@ -1972,7 +1965,7 @@ mark.search-hit {
 
 .segmented-btn.weak-toggle.active {
   background: var(--red-soft);
-  color: #c65149;
+  color: var(--red-text);
   box-shadow: 0 1px 2px rgba(198, 81, 73, 0.18);
 }
 

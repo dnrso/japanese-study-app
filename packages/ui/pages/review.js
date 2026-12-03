@@ -51,8 +51,11 @@ export function renderReviewPage({
         item.meaning ? `<span class="review-meaning">${helpers.highlight(item.meaning)}</span>` : ""
       ].join("");
     }
-    const line = [item.reading, item.meaning].filter(Boolean).join(" · ");
-    return line ? `<span class="review-meaning">${helpers.highlight(line)}</span>` : "";
+    const parts = [
+      item.reading ? `<span lang="ja">${helpers.highlight(item.reading)}</span>` : "",
+      item.meaning ? helpers.highlight(item.meaning) : ""
+    ].filter(Boolean);
+    return parts.length ? `<span class="review-meaning">${parts.join(" · ")}</span>` : "";
   };
 
   const row = item => `

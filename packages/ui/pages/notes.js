@@ -196,7 +196,7 @@ export function renderNoteLinkEditor({ links = [], excluded = [], results = [], 
     <button type="button" class="notebook-link-result" ${linkAttrs("note-link-add", item)}>
       <span class="badge ${badgeClassByKind[item.kind] || "green"}">${escapeHtml(kindLabels[item.kind] || item.kind)}</span>
       <span class="notebook-link-result-title" lang="ja">${escapeHtml(item.title)}</span>
-      <span class="notebook-link-result-meaning">${escapeHtml([item.reading, item.meaning].filter(Boolean).join(" · "))}</span>
+      <span class="notebook-link-result-meaning">${[item.reading ? `<span lang="ja">${escapeHtml(item.reading)}</span>` : "", item.meaning ? escapeHtml(item.meaning) : ""].filter(Boolean).join(" · ")}</span>
     </button>
   `).join("");
 

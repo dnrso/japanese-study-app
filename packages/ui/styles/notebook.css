@@ -121,7 +121,7 @@
 }
 
 .notebook-menu-list .notebook-menu-danger {
-  color: #cb574f;
+  color: var(--red-text);
 }
 
 .notebook-menu-list .notebook-menu-danger:hover,
@@ -167,7 +167,6 @@
   min-height: 20px;
   padding: 1px 6px;
   border-radius: 6px;
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif;
   font-size: 12.5px;
   font-weight: 700;
   line-height: 1.2;
@@ -213,7 +212,7 @@ button.notebook-chip:focus-visible {
 .notebook-chip-remove:hover,
 .notebook-chip-remove:focus-visible {
   background: var(--red-soft);
-  color: #cb574f;
+  color: var(--red-text);
 }
 
 .notebook-links {
@@ -391,7 +390,6 @@ button.notebook-chip:focus-visible {
 }
 
 .notebook-popover-title {
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif;
   font-size: 20px;
   font-weight: 800;
   line-height: 1.25;
@@ -525,7 +523,7 @@ button.notebook-chip:focus-visible {
   padding: 8px 11px;
   border-radius: var(--radius-sm);
   background: var(--yellow-soft);
-  color: #8a5f12;
+  color: var(--yellow-text-strong);
   font-size: 13px;
   font-weight: 750;
 }
@@ -569,7 +567,7 @@ button.notebook-chip:focus-visible {
 .notebook-editor textarea {
   min-height: 62vh;
   resize: vertical;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, "D2Coding", "Yu Gothic UI", "Malgun Gothic", monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
   tab-size: 2;
@@ -594,7 +592,7 @@ button.notebook-chip:focus-visible {
    hangul, which therefore falls through to the app's Korean stack. */
 .notebook-body {
   max-width: 860px;
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", Inter, Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-mixed);
   font-size: 15px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -687,7 +685,7 @@ button.notebook-chip:focus-visible {
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--surface-soft);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, "Yu Gothic UI", monospace;
+  font-family: var(--font-mono);
   font-size: 0.92em;
 }
 
@@ -759,7 +757,7 @@ button.notebook-chip:focus-visible {
   white-space: nowrap;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .notebook-editor-tabs {
     display: flex;
   }

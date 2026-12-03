@@ -58,10 +58,11 @@ function quizChoice(choice, index, quiz, choiceAttribute, { escapeHtml, highligh
   const isSelected = quiz.selectedAnswer === choice;
   const isCorrect = quiz.answered && choice === quiz.question.correctAnswer;
   const isWrong = quiz.answered && isSelected && !isCorrect;
+  const choiceLang = quiz.question.answerType === "title" ? ' lang="ja"' : "";
   return `
     <button class="word-quiz-choice ${isCorrect ? "correct" : ""} ${isWrong ? "wrong" : ""}" type="button" ${choiceAttribute}="${escapeHtml(choice)}" ${quiz.answered ? "disabled" : ""}>
       <span class="word-quiz-choice-index" aria-hidden="true">${index + 1}</span>
-      <span class="word-quiz-choice-text">${highlight(choice || "-")}</span>
+      <span class="word-quiz-choice-text"${choiceLang}>${highlight(choice || "-")}</span>
     </button>
   `;
 }
