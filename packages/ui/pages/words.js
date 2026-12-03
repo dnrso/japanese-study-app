@@ -3,7 +3,9 @@ import { empty, icon, sourceSentenceLinks, speakerButton, weakBadge } from "../c
 export function renderWordsPage({ rows, reviewOptions = [], emptyMessage = "조건에 맞는 단어가 없습니다.", helpers }) {
   return {
     html: {
-      wordRows: rows.length ? rows.map(item => wordRow(item, reviewOptions, helpers)).join("") : `<tr><td colspan="8">${empty(emptyMessage)}</td></tr>`
+      wordRows: rows.length
+        ? rows.map(item => wordRow(item, reviewOptions, helpers)).join("")
+        : `<tr class="word-table-empty"><td colspan="8">${empty(emptyMessage)}</td></tr>`
     }
   };
 }
@@ -13,16 +15,19 @@ function wordRow(item, reviewOptions, helpers) {
   const review = item.review || "대기";
   // Kana-only words read the same as they're written: skip the duplicate.
   const reading = item.reading && item.reading !== item.title ? helpers.highlight(item.reading) : "";
+  const meaning = item.meaning ? helpers.highlight(item.meaning) : "";
+  const kanji = item.kanji ? helpers.highlight(item.kanji) : "";
   const meta = [item.part, item.script].filter(Boolean).map(value => helpers.highlight(value)).join(" · ");
+  const hasSources = Boolean(helpers.core?.uniqueSourceSentences(item.sourceSentences).length);
   return `
     <tr data-item-id="${id}">
-      <td><div class="japanese word-table-title">${speakerButton(item.title, helpers)}<span lang="ja">${helpers.highlight(item.title)}</span>${weakBadge(item, helpers)}</div></td>
-      <td class="word-reading" lang="ja">${reading}</td>
-      <td class="word-meaning word-meaning-col">${helpers.highlight(item.meaning || "")}</td>
-      <td class="word-kanji" lang="ja">${item.kanji ? helpers.highlight(item.kanji) : `<span class="muted">–</span>`}</td>
-      <td class="word-meta-cell word-meta-col">${meta || `<span class="muted">–</span>`}</td>
-      <td class="word-source-cell">${sourceSentenceLinks(item.sourceSentences, helpers)}</td>
-      <td class="word-review-col">
+      <td class="word-title-col"><div class="japanese word-table-title">${speakerButton(item.title, helpers)}<span lang="ja">${helpers.highlight(item.title)}</span>${weakBadge(item, helpers)}</div></td>
+      <td class="word-reading${reading ? "" : " is-empty"}" lang="ja">${reading}</td>
+      <td class="word-meaning word-meaning-col${meaning ? "" : " is-empty"}">${meaning}</td>
+      <td class="word-kanji${kanji ? "" : " is-empty"}" data-label="한자" lang="ja">${kanji || `<span class="muted">–</span>`}</td>
+      <td class="word-meta-cell word-meta-col${meta ? "" : " is-empty"}" data-label="품사 · 문자">${meta || `<span class="muted">–</span>`}</td>
+      <td class="word-source-cell${hasSources ? "" : " is-empty"}" data-label="원본 문장">${sourceSentenceLinks(item.sourceSentences, helpers)}</td>
+      <td class="word-review-col" data-label="복습">
         <div class="review-cell">
           <select class="review-select ${review === "오늘" ? "is-today" : ""}" data-review-select="${id}" aria-label="복습 시기">
             ${reviewOptions.map(option => `<option value="${helpers.escapeHtml(option)}" ${option === review ? "selected" : ""}>${helpers.escapeHtml(option)}</option>`).join("")}

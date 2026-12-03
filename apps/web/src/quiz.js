@@ -109,6 +109,12 @@ function renderAllQuizzes(ctx) {
   ctx.renderSentenceQuiz();
 }
 
+function preferredScrollBehavior() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    ? "auto"
+    : "smooth";
+}
+
 // Starts a new session of up to ctx.quizSessionSize questions (the 퀴즈 문제 수
 // setting), planned up front; "다시 풀기" calls this again and re-plans.
 //
@@ -140,7 +146,7 @@ export function startQuiz(kind, ctx, { scope = null } = {}) {
   });
   renderAllQuizzes(ctx);
   window.setTimeout(() => {
-    byId(panelIdFor(kind))?.scrollIntoView({ behavior: "smooth", block: "start" });
+    byId(panelIdFor(kind))?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
   }, 0);
   if (question.mode === "listen") {
     ctx.speak(question.item.title);
@@ -157,7 +163,7 @@ export function exitQuizSession(ctx) {
   ctx.setKanjiQuiz(emptyQuiz());
   ctx.setSentenceQuiz(emptySentenceQuiz());
   renderAllQuizzes(ctx);
-  ctx.byId("quiz-select").scrollIntoView({ behavior: "smooth", block: "start" });
+  ctx.byId("quiz-select")?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
 }
 
 // "다음 문제" / "결과 보기": advance the session of `family` after an answer.

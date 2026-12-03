@@ -23,7 +23,7 @@ export function renderWordQuizPage({ quiz, itemById = () => null, reviewOptions 
     promptText: question => question.answerType === "title" ? "뜻" : "일본어",
     promptHtml: question => question.answerType === "title"
       ? `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`
-      : `<h3>${speakerButton(question.item.title, helpers)}<span>${helpers.highlight(question.item.title)}</span></h3>${question.item.reading ? `<p>${helpers.highlight(question.item.reading)}</p>` : ""}`
+      : `<h3>${speakerButton(question.item.title, helpers)}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${question.item.reading ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>` : ""}`
   }, helpers);
   return {
     html: { wordQuizPanel: panel.html },
@@ -45,7 +45,7 @@ export function renderKanjiQuizPage({ quiz, itemById = () => null, reviewOptions
     promptText: question => question.answerType === "title" ? "뜻" : "한자",
     promptHtml: question => question.answerType === "title"
       ? `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`
-      : `<h3><span>${helpers.highlight(question.item.title)}</span></h3>`
+      : `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>`
   }, helpers);
   return {
     html: { kanjiQuizPanel: panel.html },
@@ -87,8 +87,8 @@ function sentencePromptHtml(question, quiz, helpers) {
   }
   const revealedMeaning = mode === "listen" ? `<p>${helpers.highlight(item.meaning)}</p>` : "";
   return `
-    <h3>${speakerButton(item.title, helpers)}<span>${helpers.highlight(item.title)}</span></h3>
-    ${item.reading ? `<p>${helpers.highlight(item.reading)}</p>` : ""}
+    <h3>${speakerButton(item.title, helpers)}<span lang="ja">${helpers.highlight(item.title)}</span></h3>
+    ${item.reading ? `<p lang="ja">${helpers.highlight(item.reading)}</p>` : ""}
     ${revealedMeaning}
   `;
 }

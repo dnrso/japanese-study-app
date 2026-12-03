@@ -34,7 +34,7 @@
   height: 32px;
   border-radius: 8px;
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   font-size: 16px;
@@ -154,7 +154,7 @@
 
 .primary-btn {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 
 .primary-btn:hover {
@@ -177,7 +177,7 @@
 .danger-btn {
   background: var(--red-soft);
   border: 1px solid rgba(223, 111, 104, 0.22);
-  color: #cb574f;
+  color: var(--red-text);
 }
 
 .icon-btn {

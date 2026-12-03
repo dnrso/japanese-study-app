@@ -1,50 +1,11 @@
-/* Mobile responsive overrides. Loaded last so it wins the cascade. */
+/* Mobile responsive overrides. Loaded last so it wins the cascade.
+   Standard breakpoints across the app:
+   - Medium (tablet / compact desktop): <= 1100px (pages.css, notebook.css)
+   - Mobile: <= 768px
+   - Small mobile: <= 480px */
 
 @media (max-width: 768px) {
-  /* 설정 rows stack: label above, control below at full width */
-  .setting-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .setting-row-text {
-    flex: 0 0 auto;
-  }
-
-  .setting-row-control,
-  .setting-row-control-group,
-  .setting-row-control-size {
-    flex: 0 0 auto;
-    justify-content: flex-start;
-  }
-
-  .setting-row-control select {
-    width: auto;
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .setting-row-control .setting-switch {
-    flex: 0 0 auto;
-  }
-
-  .setting-saved {
-    order: 1;
-    text-align: left;
-  }
-
-  .setting-row-dependent {
-    margin-top: 0;
-  }
-
-  .quiz-size-preview {
-    flex: 0 0 170px;
-  }
-
-  .page-size-grid {
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  }
-
+  /* ---- App shell, sticky topbar & top menu bar ---- */
   :root {
     --topbar-height: calc(100px + env(safe-area-inset-top));
   }
@@ -75,14 +36,6 @@
 
   .brand-title {
     font-size: 18px;
-  }
-
-  .home-summary h1 {
-    font-size: 22px;
-  }
-
-  .home-sentence-title {
-    font-size: 22px;
   }
 
   .search {
@@ -179,16 +132,51 @@
     letter-spacing: 0.04em;
   }
 
-  /* Grid collapses */
+  /* ---- Grid collapses & min-content guards ---- */
   .today-top-grid,
   .hero,
   .content-grid,
-  .daily-entry-list {
+  .daily-entry-list,
+  .daily-reading-meaning,
+  .word-quiz-choices,
+  .quiz-grid {
     grid-template-columns: 1fr;
   }
 
-  /* Today tab: compact vertical rhythm between stacked panels and
-     between items inside them. */
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Guard against min-content blowout: classless grid children (e.g. in
+     .content-grid) or nested wide content must not inflate the 1fr track
+     beyond the viewport. */
+  .content-grid > *,
+  .today-top-grid > *,
+  .hero > *,
+  .daily-entry-list > *,
+  .stat-grid > * {
+    min-width: 0;
+  }
+
+  .daily-reading-meaning section {
+    padding: 0 0 10px;
+  }
+
+  .daily-reading-meaning section + section {
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .quiz-card {
+    min-height: 0;
+  }
+
+  .word-quiz-feedback .primary-btn {
+    min-width: 110px;
+  }
+
+  /* ---- Today tab & study calendar ---- */
   #today .today-top-grid {
     gap: 8px;
   }
@@ -222,48 +210,291 @@
     display: none;
   }
 
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* ---- Sentences & review rows ---- */
+  /* 문장 노트 rows: title on its own line, meta below it. */
+  .sentence-row summary {
+    grid-template-columns: minmax(0, 1fr) auto 16px;
+    gap: 6px 10px;
   }
 
-  /* Guard against min-content blowout: classless grid children (e.g. in
-     .content-grid) or nested wide content (e.g. .table-scroll tables)
-     must not inflate the 1fr track beyond the viewport. */
-  .content-grid > *,
-  .today-top-grid > *,
-  .hero > *,
-  .daily-entry-list > *,
-  .stat-grid > * {
+  .sentence-row-title {
+    grid-column: 1 / -1;
+    font-size: 17px;
+  }
+
+  .sentence-hide-toggle {
+    margin-left: 0;
+  }
+
+  .review-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .review-row-actions {
+    flex-wrap: wrap;
+  }
+
+  /* ---- Settings rows ---- */
+  /* 설정 rows stack: label above, control below at full width */
+  .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .setting-row-text {
+    flex: 0 0 auto;
+  }
+
+  .setting-row-control,
+  .setting-row-control-group,
+  .setting-row-control-size {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+  }
+
+  .setting-row-control select {
+    width: auto;
+    flex: 1 1 auto;
     min-width: 0;
   }
 
-  /* Word table: horizontal scroll instead of column crushing */
+  .setting-row-control .setting-switch {
+    flex: 0 0 auto;
+  }
+
+  .setting-saved {
+    order: 1;
+    text-align: left;
+  }
+
+  .setting-row-dependent {
+    margin-top: 0;
+  }
+
+  .quiz-size-preview {
+    flex: 0 0 170px;
+  }
+
+  .page-size-grid {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  }
+
+  /* ---- Tables & 단어장 mobile card list view ---- */
   .table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
 
-  .table-scroll .table {
-    min-width: 760px;
+  #words-list .table-scroll {
+    overflow-x: visible;
   }
 
-  /* Words table needs extra breathing room: 8 columns including
-     reading/meaning text that must not collapse to one char per line. */
-  #words-list .table-scroll .table {
-    min-width: 1000px;
+  #words-list .word-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
   }
 
-  #words-list .table-scroll .table td:nth-child(2) {
-    min-width: 70px;
-    white-space: nowrap;
+  #words-list .word-table thead {
+    display: none;
   }
 
-  #words-list .table-scroll .table td:nth-child(3) {
-    min-width: 140px;
+  #words-list .word-table tbody {
+    display: grid;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #words-list .word-table tbody tr[data-item-id] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+    column-gap: 0;
+    min-width: 0;
+    padding: 13px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  #words-list .word-table tbody tr[data-item-id]:hover {
+    background: var(--surface);
+  }
+
+  #words-list .word-table tbody tr[data-item-id]:hover .review-select:not(.is-today) {
+    background: var(--surface-soft);
+  }
+
+  #words-list .word-table tbody tr.word-table-empty {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  #words-list .word-table tbody tr.word-table-empty td {
+    display: block;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  #words-list .word-table tbody tr[data-item-id] > td {
+    display: block;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    padding: 0;
+    border-bottom: 0;
     white-space: normal;
   }
 
-  /* Touch targets */
+  #words-list .word-table .word-title-col {
+    grid-column: 1 / -1;
+  }
+
+  #words-list .word-table .word-table-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 19px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  #words-list .word-table .word-reading {
+    grid-column: 1 / -1;
+    margin-top: -2px;
+    color: var(--muted-strong);
+    font-size: 13px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  #words-list .word-table .word-meaning {
+    grid-column: 1 / -1;
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  #words-list .word-table .word-kanji,
+  #words-list .word-table .word-meta-cell,
+  #words-list .word-table .word-source-cell {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  #words-list .word-table .word-kanji::before,
+  #words-list .word-table .word-meta-cell::before,
+  #words-list .word-table .word-source-cell::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  #words-list .word-table .word-kanji {
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  #words-list .word-table .word-meta-cell {
+    color: var(--muted-strong);
+    font-size: 12.5px;
+  }
+
+  #words-list .word-table .word-source-cell {
+    align-items: flex-start;
+  }
+
+  #words-list .word-table .word-source-cell::before {
+    padding-top: 1px;
+  }
+
+  #words-list .word-table .word-source-links {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  #words-list .word-table .word-source-links .source-link {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+
+  #words-list .word-table .word-review-col,
+  #words-list .word-table .word-edit-col {
+    display: flex;
+    align-items: center;
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  #words-list .word-table .word-review-col {
+    grid-column: 1;
+    gap: 8px;
+    padding-right: 10px;
+  }
+
+  #words-list .word-table .word-review-col::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  #words-list .word-table .word-review-col .review-cell {
+    min-width: 0;
+  }
+
+  #words-list .word-table .review-select {
+    width: auto;
+    min-width: 84px;
+    min-height: 36px;
+    padding: 5px 10px;
+    font-size: 16px;
+  }
+
+  #words-list .word-table .word-edit-col {
+    grid-column: 2;
+    justify-content: flex-end;
+  }
+
+  #words-list .word-table .word-edit-col .word-row-actions {
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  #words-list .word-table tbody tr[data-item-id] > td.is-empty {
+    display: none;
+  }
+
+  /* ---- Touch targets & expanded hit areas (keep visual sizes compact) ---- */
   .primary-btn,
   .ghost-btn,
   .danger-btn,
@@ -276,32 +507,40 @@
     height: 40px;
   }
 
-  /* 오늘의 문장 refresh button stays 24x24 on mobile too, explicitly
-     restated here for clarity even though the id selector in pages.css
-     already outranks the .icon-btn class rules above on specificity
-     (id > class) regardless of source order or this media query. */
+  /* 오늘의 문장 refresh button stays 24x24 visually, expanded to 44x44 hit area. */
   #homeSentenceRefreshBtn {
+    position: relative;
     min-height: 24px;
     width: 24px;
     height: 24px;
   }
 
-  /* Card delete/edit/review actions (daily-entry cards, study cards) stay
-     compact on mobile instead of being bumped to the 40px generic touch
-     target above - a small secondary/destructive action reads better at
-     ~32px here, which is still an acceptable touch target. Same
-     specificity as the rule above (single class), so source order
-     (later wins) is what makes this take effect. */
+  #homeSentenceRefreshBtn::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+
+  /* Compact inline actions keep their visual height (26px) with >= 42px vertical hit area. */
   .tiny-action-btn {
+    position: relative;
     min-height: 26px;
     padding: 4px 8px;
   }
 
-  /* Calendar header buttons stay compact on mobile too, overriding the
-     generic touch-target bump above. The header itself already wraps
-     width-driven (see pages.css); on narrow screens the actions group
-     naturally drops to its own line since it can't fit beside the title. */
+  .tiny-action-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+
+  /* Calendar header buttons stay compact visually while extending hit targets cleanly. */
+  #today-calendar .calendar-actions {
+    gap: 8px;
+  }
+
   #today-calendar .calendar-actions .ghost-btn {
+    position: relative;
     min-height: 30px;
     padding: 5px 6px;
     font-size: 10px;
@@ -309,16 +548,140 @@
   }
 
   #today-calendar .calendar-toggle-btn {
+    position: relative;
     min-height: 30px;
     width: 30px;
     height: 30px;
   }
 
+  #today-calendar .calendar-actions .ghost-btn::after,
+  #today-calendar .calendar-toggle-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+  }
+
+  /* Row edit/delete buttons stay 32x32 visually, expanded to 42x42 hit area
+     with 10px action gaps so adjacent hit boxes never overlap. */
   .row-delete-btn,
   .row-action-btn {
+    position: relative;
     width: 32px;
     height: 32px;
     min-height: 32px;
+  }
+
+  .row-delete-btn::after,
+  .row-action-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+
+  .sentence-row-actions,
+  .learned-card-actions {
+    gap: 10px;
+  }
+
+  .note-card-actions {
+    gap: 6px;
+  }
+
+  /* Narrow 한자 cards keep 23x23 icons; asymmetric hit boxes reach 36x39
+     and meet cleanly at the midpoint of the 4px gap without overlapping. */
+  .kanji-card-head .kanji-actions {
+    gap: 4px;
+  }
+
+  .kanji-card-head .kanji-actions .row-action-btn::after {
+    inset: -8px -2px -8px -11px;
+  }
+
+  .kanji-card-head .kanji-actions .row-delete-btn::after {
+    inset: -8px -11px -8px -2px;
+  }
+
+  /* Speaker buttons keep compact icon dimensions with 36-44px hit areas. */
+  .speaker-btn {
+    position: relative;
+  }
+
+  .speaker-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+
+  .home-sentence-title .speaker-btn::after {
+    inset: -6px;
+  }
+
+  .word-candidate .speaker-btn::after,
+  .kanji-word .speaker-btn::after {
+    inset: -9px;
+  }
+
+  /* Sentence word rows place clickable kanji right next to the 20x20 speaker:
+     give rows extra breathing room and keep the speaker hit box clear of kanji. */
+  .sentence-items ul {
+    gap: 12px;
+  }
+
+  .sentence-items li {
+    gap: 6px 10px;
+  }
+
+  .sentence-word-kanji {
+    position: relative;
+  }
+
+  .sentence-items li .speaker-btn::after {
+    inset: -8px -5px -8px -11px;
+  }
+
+  .sentence-word-card-link {
+    position: relative;
+  }
+
+  .sentence-word-card-link::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+
+  /* Grammar example rows place clickable links right next to the 20x20 speaker. */
+  .note-example-list {
+    gap: 10px;
+  }
+
+  .note-example {
+    gap: 10px;
+  }
+
+  .note-example-speaker .speaker-btn::after {
+    inset: -9px -5px -9px -11px;
+  }
+
+  .search-clear,
+  .search-chip button {
+    position: relative;
+  }
+
+  .search-clear::after,
+  .search-chip button::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+
+  .notebook-chip-remove {
+    position: relative;
+  }
+
+  .notebook-chip-remove::after {
+    content: "";
+    position: absolute;
+    inset: -9px -8px -9px -2px;
   }
 
   .entry-shortcut-hint {
@@ -335,63 +698,7 @@
     font-size: 16px;
   }
 
-  /* Typography */
-  h2 {
-    font-size: clamp(18px, 5vw, 22px);
-  }
-
-  .panel-title {
-    font-size: clamp(14px, 4vw, 16px);
-  }
-}
-
-@media (max-width: 480px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .date-chip {
-    display: none;
-  }
-
-  h1 {
-    font-size: clamp(24px, 8vw, 32px);
-  }
-
-  .tab {
-    padding: 6px 9px;
-    font-size: 12px;
-  }
-}
-
-@media (max-width: 768px) {
-  /* 문장 노트 rows: title on its own line, meta below it. */
-  .sentence-row summary {
-    grid-template-columns: minmax(0, 1fr) auto 16px;
-    gap: 6px 10px;
-  }
-
-  .sentence-row-title {
-    grid-column: 1 / -1;
-    font-size: 17px;
-  }
-
-  .sentence-hide-toggle {
-    margin-left: 0;
-  }
-}
-
-@media (max-width: 768px) {
-  .review-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .review-row-actions {
-    flex-wrap: wrap;
-  }
-
+  /* ---- Toast host ---- */
   /* Safe-area aware bottom offset for mobile gesture areas (tabbar sits in topbar). */
   .app-toast-host {
     bottom: calc(16px + env(safe-area-inset-bottom));
@@ -409,14 +716,59 @@
   }
 
   .app-toast-close {
+    position: relative;
     width: 32px;
     height: 32px;
     min-height: 32px;
   }
+
+  .app-toast-close::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+
+  /* ---- Typography ---- */
+  h1 {
+    font-size: 32px;
+  }
+
+  .home-summary h1 {
+    font-size: 22px;
+  }
+
+  .home-sentence-title {
+    font-size: 22px;
+  }
+
+  h2 {
+    font-size: clamp(18px, 5vw, 22px);
+  }
+
+  .panel-title {
+    font-size: clamp(14px, 4vw, 16px);
+  }
 }
 
 @media (max-width: 480px) {
+  h1 {
+    font-size: clamp(24px, 8vw, 32px);
+  }
+
+  .tab {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+
   .item-dialog .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  #words-list .word-table tbody tr[data-item-id] {
+    padding: 12px;
+  }
+
+  #words-list .word-table .word-table-title {
+    font-size: 18px;
   }
 }

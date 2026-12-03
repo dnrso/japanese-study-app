@@ -65,7 +65,6 @@
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif;
   font-size: 28px;
   font-weight: 700;
   line-height: 1.45;
@@ -231,6 +230,7 @@
 
 .daily-entry-input {
   min-height: 250px;
+  font-family: var(--font-mixed);
   line-height: 1.55;
 }
 
@@ -332,6 +332,7 @@
   border-radius: 4px;
   background: var(--surface);
   color: var(--text);
+  font-family: var(--font-mono);
 }
 
 .entry-format-help pre {
@@ -340,7 +341,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
-  font-family: inherit;
+  font-family: var(--font-mixed);
   white-space: pre-wrap;
   word-break: keep-all;
 }
@@ -399,7 +400,7 @@
 }
 
 .today-register-bar strong {
-  color: #8a5c16;
+  color: var(--yellow-text-strong);
   font-size: 15px;
 }
 
@@ -427,7 +428,7 @@
 
 .row-delete-btn:hover {
   background: var(--red-soft);
-  color: #cb574f;
+  color: var(--red-text);
 }
 
 .daily-entry-list {
@@ -565,20 +566,16 @@
 
 .word-candidate .item-meaning-text,
 .grammar-candidate .item-meaning-text {
+  margin: 2px 0 7px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   color: var(--text);
   font-size: 14px;
   line-height: 1.55;
   font-weight: 650;
   letter-spacing: 0;
   word-break: keep-all;
-}
-
-.word-candidate .item-meaning-text,
-.grammar-candidate .item-meaning-text {
-  margin: 2px 0 7px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
 }
 
 .grammar-candidate .item-meaning-text {
@@ -593,7 +590,7 @@
   gap: 3px;
 }
 
-.word-meta span {
+.word-meta > span {
   padding: 2px 5px;
   border-radius: 999px;
   background: var(--accent-soft);
@@ -701,7 +698,7 @@
   top: 1px;
   width: 4px;
   height: 8px;
-  border: solid white;
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -791,7 +788,7 @@ mark {
   border-radius: 3px;
 }
 
-@media (min-width: 1180px) {
+@media (min-width: 1101px) {
   .daily-entry-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -842,80 +839,6 @@ mark {
   }
 }
 
-@media (max-width: 780px) {
-  :root {
-    --topbar-height: auto;
-  }
-
-  .topbar {
-    position: static;
-    flex-wrap: wrap;
-    padding: 10px;
-  }
-
-  .brand {
-    min-width: 0;
-  }
-
-  .tabbar {
-    order: 4;
-    width: 100%;
-    height: auto;
-  }
-
-  .search {
-    width: 100%;
-    order: 3;
-  }
-
-  .layout {
-    grid-template-columns: 1fr;
-  }
-
-  .sidebar {
-    position: static;
-    height: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .main {
-    padding: 12px;
-  }
-
-  .stat-grid,
-  .daily-reading-meaning,
-  .word-quiz-choices {
-    grid-template-columns: 1fr;
-  }
-
-  .quiz-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .quiz-card {
-    min-height: 0;
-  }
-
-  .word-quiz-feedback .primary-btn {
-    min-width: 110px;
-  }
-
-  .daily-reading-meaning section {
-    padding: 0 0 10px;
-  }
-
-  .daily-reading-meaning section + section {
-    padding: 10px 0 0;
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-
-  h1 {
-    font-size: 32px;
-  }
-}
-
 /* 문장 노트 */
 .sentence-summary {
   margin: 4px 0 0;
@@ -923,7 +846,7 @@ mark {
 }
 
 .sentence-summary-pending {
-  color: #ad7320;
+  color: var(--yellow-text);
   font-weight: 800;
 }
 
@@ -1043,7 +966,6 @@ mark {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif;
   font-size: 19px;
   font-weight: 700;
   line-height: 1.4;
@@ -1311,7 +1233,6 @@ mark {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif;
   font-size: 17px;
   line-height: 1.35;
 }

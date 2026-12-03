@@ -208,11 +208,11 @@ function dailyEntryCard(entry, helpers) {
         </div>
         ${deleteButton(entry, helpers)}
       </div>
-      <h3 class="daily-sentence-title">${speakerButton(entry.title, helpers)}<span>${helpers.highlight(entry.title)}</span></h3>
+      <h3 class="daily-sentence-title" lang="ja">${speakerButton(entry.title, helpers)}<span>${helpers.highlight(entry.title)}</span></h3>
       <div class="daily-reading-meaning">
         <section>
           <span>읽기</span>
-          <p>${helpers.highlight(entry.reading || "-")}</p>
+          <p lang="ja">${helpers.highlight(entry.reading || "-")}</p>
         </section>
         <section>
           <span>해석</span>
@@ -239,7 +239,7 @@ function learnedCard(entry, helpers) {
       : [];
   const meta = entry.kind === "word"
     ? [
-        parsed.kanji ? `한자 ${helpers.highlight(parsed.kanji)}` : "",
+        parsed.kanji ? `한자 <span lang="ja">${helpers.highlight(parsed.kanji)}</span>` : "",
         parsed.part ? `품사 ${helpers.highlight(parsed.part)}` : ""
       ].filter(Boolean).join(" · ")
     : "";
@@ -247,10 +247,10 @@ function learnedCard(entry, helpers) {
     <article class="learned-card ${entry.registered ? "is-registered" : ""}" data-daily-entry-id="${helpers.escapeHtml(entry.id)}">
       <span class="learned-status" title="${entry.registered ? "등록됨" : "등록 필요"}" aria-label="${entry.registered ? "등록됨" : "등록 필요"}"></span>
       <div class="learned-card-main">
-        <h4>${speakerButton(entry.title, helpers)}<span>${helpers.highlight(entry.title)}</span>${entry.reading ? `<span class="learned-inline-reading">${helpers.highlight(entry.reading)}</span>` : ""}</h4>
+        <h4>${speakerButton(entry.title, helpers)}<span lang="ja">${helpers.highlight(entry.title)}</span>${entry.reading ? `<span class="learned-inline-reading" lang="ja">${helpers.highlight(entry.reading)}</span>` : ""}</h4>
         <p class="learned-meaning">${helpers.highlight(entry.meaning || "-")}${meta ? `<span class="learned-meta"> · ${meta}</span>` : ""}</p>
         ${sourceSentences.length
-          ? sourceSentences.map(sentence => `<button class="source-link" data-jump-sentence="${helpers.escapeHtml(sentence.id)}">사용 문장: ${helpers.highlight(sentence.title || "문장 보기")}</button>`).join("")
+          ? sourceSentences.map(sentence => `<button class="source-link" data-jump-sentence="${helpers.escapeHtml(sentence.id)}"><span>사용 문장: ${sentence.title && sentence.title !== "문장 보기" ? `<span lang="ja">${helpers.highlight(sentence.title)}</span>` : helpers.highlight("문장 보기")}</span></button>`).join("")
           : `<span class="source-link muted">직접 추가</span>`}
       </div>
       <div class="learned-card-actions">
@@ -267,13 +267,13 @@ export function wordCandidate(word, helpers) {
       <div class="word-candidate-main">
         <div class="word-inline-title">
           ${speakerButton(word.title, helpers)}
-          <strong>${helpers.highlight(word.title)}</strong>
-          <span>${helpers.highlight(word.reading || "-")}</span>
+          <strong lang="ja">${helpers.highlight(word.title)}</strong>
+          <span${word.reading ? ' lang="ja"' : ""}>${helpers.highlight(word.reading || "-")}</span>
         </div>
       </div>
       <p class="item-meaning-text">${helpers.highlight(word.meaning || "-")}</p>
       <div class="word-meta">
-        ${word.kanji ? `<span>한자 ${helpers.highlight(word.kanji)}</span>` : ""}
+        ${word.kanji ? `<span>한자 <span lang="ja">${helpers.highlight(word.kanji)}</span></span>` : ""}
         ${word.part ? `<span>품사 ${helpers.highlight(word.part)}</span>` : ""}
         ${word.script ? `<span>문자 ${helpers.highlight(word.script)}</span>` : ""}
       </div>
@@ -286,7 +286,7 @@ export function grammarCandidate(item, helpers) {
     <article class="grammar-candidate">
       <div class="grammar-candidate-head">
         ${speakerButton(item.title, helpers)}
-        <strong>${helpers.highlight(item.title)}</strong>
+        <strong lang="ja">${helpers.highlight(item.title)}</strong>
       </div>
       <p class="item-meaning-text">${helpers.highlight(item.meaning || "-")}</p>
     </article>
