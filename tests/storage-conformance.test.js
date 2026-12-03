@@ -109,7 +109,7 @@ const adapter = {
 describe("storage contract", () => {
   it("storageMethodNames stays derived from storageContract", () => {
     expect(storageMethodNames).toEqual(storageContract.map(entry => entry.name));
-    expect(storageMethodNames).toHaveLength(24);
+    expect(storageMethodNames).toHaveLength(27);
     expect(new Set(storageMethodNames).size).toBe(storageMethodNames.length);
   });
 
@@ -350,6 +350,51 @@ describe("storage conformance: storage-idb", () => {
     expect(first.deletedAt).toBeTruthy();
     expect(second.deletedAt).toBe(first.deletedAt);
     expect(await caught(() => store.deleteItem("does-not-exist", studyDate))).toBeNull();
+  });
+
+  it("restoreItem() clears deletedAt, bumps updatedAt and tolerates unknown or active ids", async () => {
+    const store = await freshStore();
+    const created = await store.upsertItem({ kind: "word", title: "복구할항목", meaning: "restore me", review: "일주일" });
+    const item = byTitle(created.items, "복구할항목");
+
+    await store.deleteItem(item.id, studyDate);
+    const deletedRow = (await store.exportData()).data.items.find(candidate => candidate.id === item.id);
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    const restoredState = await store.restoreItem(item.id, studyDate);
+    const restored = restoredState.items.find(candidate => candidate.id === item.id);
+    expect(restored).toBeTruthy();
+    expect(restored.deletedAt).toBeNull();
+    expect(restored.meaning).toBe("restore me");
+    expect(restored.review).toBe("일주일");
+    expect(restored.updatedAt > deletedRow.updatedAt).toBe(true);
+
+    expect(await caught(() => store.restoreItem("does-not-exist", studyDate))).toBeNull();
+    expect(await caught(() => store.restoreItem(item.id, studyDate))).toBeNull();
+    expect(await caught(() => store.restoreItem(null, studyDate))).toBeNull();
+  });
+
+  it("restoreNote() clears deletedAt while preserving editedAt and bumps updatedAt", async () => {
+    const store = await freshStore();
+    const created = await store.upsertNote({ id: "note-restore-1", title: "복구 노트", body: "내용", pinned: true }, studyDate);
+    const original = created.notes.find(note => note.id === "note-restore-1");
+    await store.deleteNote("note-restore-1", studyDate);
+    const deletedRow = (await store.exportData()).data.notes.find(note => note.id === "note-restore-1");
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    const restoredState = await store.restoreNote("note-restore-1", studyDate);
+    const restored = restoredState.notes.find(note => note.id === "note-restore-1");
+    expect(restored).toMatchObject({
+      id: "note-restore-1",
+      title: "복구 노트",
+      body: "내용",
+      pinned: true,
+      editedAt: original.editedAt,
+      deletedAt: null
+    });
+    expect(restored.updatedAt > deletedRow.updatedAt).toBe(true);
+    expect(await caught(() => store.restoreNote("missing-note", studyDate))).toBeNull();
+    expect(await caught(() => store.restoreNote(null, studyDate))).toBeNull();
   });
 
   // ------------------------------------------------- review state + due dates
@@ -658,6 +703,29 @@ describe("storage conformance: storage-idb", () => {
 
     expect(await caught(() => store.deleteDailyEntry(sentence.id, studyDate))).toBeNull();
     expect(await caught(() => store.deleteDailyEntry("does-not-exist", studyDate))).toBeNull();
+  });
+
+  it("restoreDailyEntry() restores the entry, cascaded children and links without resurrecting older tombstones", async () => {
+    const { store, sentence, child } = await storeWithSentence();
+    const grammarChild = child("grammar");
+    const wordChild = child("word");
+    await store.deleteDailyEntry(grammarChild.id, studyDate);
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    await store.deleteDailyEntry(sentence.id, studyDate);
+    expect((await store.getState(studyDate)).dailyEntries).toHaveLength(0);
+
+    const restoredState = await store.restoreDailyEntry(sentence.id, studyDate);
+    expect(restoredState.dailyEntries.some(entry => entry.id === sentence.id)).toBe(true);
+    expect(restoredState.dailyEntries.some(entry => entry.id === wordChild.id)).toBe(true);
+    // Deleted before the sentence was deleted: stays deleted.
+    expect(restoredState.dailyEntries.some(entry => entry.id === grammarChild.id)).toBe(false);
+
+    const exported = await store.exportData();
+    const wordLinks = exported.data.dailyEntryLinks.filter(link => link.entryId === wordChild.id && link.sentenceId === sentence.id);
+    expect(wordLinks.every(link => link.deletedAt === null)).toBe(true);
+    expect(await caught(() => store.restoreDailyEntry("does-not-exist", studyDate))).toBeNull();
+    expect(await caught(() => store.restoreDailyEntry(null, studyDate))).toBeNull();
   });
 
   it("registerDailyEntries() turns a daily entry into an item, marks it registered and reports duplicates", async () => {

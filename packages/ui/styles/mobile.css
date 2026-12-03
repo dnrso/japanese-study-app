@@ -376,4 +376,32 @@
   .review-row-actions {
     flex-wrap: wrap;
   }
+
+  /* Safe-area aware bottom offset so toasts stay clear of bottom bars/gesture areas. */
+  .app-toast-host {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+  }
+
+  .app-toast {
+    width: 100%;
+    max-width: 460px;
+  }
+
+  .app-toast-action {
+    min-height: 32px;
+    padding: 6px 10px;
+  }
+
+  .app-toast-close {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 480px) {
+  .item-dialog .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
