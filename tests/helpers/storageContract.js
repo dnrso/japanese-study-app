@@ -36,6 +36,12 @@ const storageContract = [
   { name: "addDailyEntry", params: ["entry"], returns: "state" },
   { name: "deleteDailyEntry", params: ["id", "studyDate"], returns: "state" },
   {
+    name: "restoreDailyEntry",
+    params: ["id", "studyDate"],
+    returns: "state",
+    note: "undo for deleteDailyEntry: clears deletedAt on the entry, its cascaded children and links deleted at the same tombstone timestamp."
+  },
+  {
     name: "registerDailyEntries",
     params: ["ids", "studyDate"],
     returns: "stateResult",
@@ -46,12 +52,24 @@ const storageContract = [
   { name: "upsertItem", params: ["item"], returns: "state" },
   { name: "deleteItem", params: ["id", "studyDate"], returns: "state" },
   {
+    name: "restoreItem",
+    params: ["id", "studyDate"],
+    returns: "state",
+    note: "undo for deleteItem: clears deletedAt and bumps updatedAt."
+  },
+  {
     name: "upsertNote",
     params: ["note", "studyDate"],
     returns: "state",
     note: "note.id may be supplied by the caller for a new note; updatedAt is always re-stamped."
   },
   { name: "deleteNote", params: ["id", "studyDate"], returns: "state" },
+  {
+    name: "restoreNote",
+    params: ["id", "studyDate"],
+    returns: "state",
+    note: "undo for deleteNote: clears deletedAt while preserving editedAt and bumping updatedAt."
+  },
   { name: "updateItemReview", params: ["id", "review", "studyDate"], returns: "state" },
   {
     name: "completeReview",

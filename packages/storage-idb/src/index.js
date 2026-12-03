@@ -199,6 +199,43 @@ export function createIdbStorage(options = {}) {
     return getState(studyDate || entry.studyDate);
   }
 
+  // Undo for deleteDailyEntry: clears deletedAt on the entry, its cascaded
+  // children and its links only where they share the exact tombstone timestamp
+  // written by that delete, bumping updatedAt so the restore wins a sync merge.
+  async function restoreDailyEntry(id, studyDate = todayKey()) {
+    const entryId = typeof id === "string" ? id : "";
+    const entry = entryId ? await getValue("dailyEntries", entryId) : null;
+    if (!entry || !entry.deletedAt) {
+      return getState(studyDate);
+    }
+    const tombstoneAt = entry.deletedAt;
+    const allEntries = await getAll("dailyEntries");
+    const allLinks = await getAll("dailyEntryLinks");
+    const restoreIds = new Set([entryId]);
+    if (entry.kind === "sentence") {
+      allEntries
+        .filter(candidate => candidate.parentId === entryId && candidate.deletedAt === tombstoneAt)
+        .forEach(candidate => restoreIds.add(candidate.id));
+    }
+
+    const restoredAt = now();
+    await runTransaction(["dailyEntries", "dailyEntryLinks"], "readwrite", transaction => {
+      const entryStore = transaction.objectStore("dailyEntries");
+      const linkStore = transaction.objectStore("dailyEntryLinks");
+      restoreIds.forEach(restoreId => {
+        const candidate = allEntries.find(item => item.id === restoreId);
+        if (candidate && candidate.deletedAt === tombstoneAt) {
+          entryStore.put({ ...candidate, deletedAt: null, updatedAt: restoredAt });
+        }
+      });
+      allLinks
+        .filter(link => (restoreIds.has(link.entryId) || restoreIds.has(link.sentenceId)) && link.deletedAt === tombstoneAt)
+        .forEach(link => linkStore.put({ ...link, deletedAt: null, updatedAt: restoredAt }));
+    });
+
+    return getState(studyDate || entry.studyDate);
+  }
+
   // ONE TRANSACTION PER ENTRY, on purpose: a failure in
   // one entry must not abort the others. The catch used to sit inside a single
   // runTransaction callback spanning the whole batch, where it could only ever
@@ -316,6 +353,19 @@ export function createIdbStorage(options = {}) {
     return getState(studyDate);
   }
 
+  async function restoreRecord(storeName, id, studyDate = todayKey()) {
+    const recordId = typeof id === "string" ? id : "";
+    const record = recordId ? await getValue(storeName, recordId) : null;
+    if (record && record.deletedAt) {
+      await putValue(storeName, { ...record, deletedAt: null, updatedAt: now() });
+    }
+    return getState(studyDate);
+  }
+
+  function restoreItem(id, studyDate = todayKey()) {
+    return restoreRecord("items", id, studyDate);
+  }
+
   // The caller may choose the id of a new note (the UI opens the note it just
   // saved, so it has to know the id up front). An existing row is merged into,
   // and updatedAt is always re-stamped so the newest edit wins a sync merge.
@@ -349,6 +399,10 @@ export function createIdbStorage(options = {}) {
       await putValue("notes", { ...note, deletedAt: tombstoneAt, updatedAt: tombstoneAt });
     }
     return getState(studyDate);
+  }
+
+  function restoreNote(id, studyDate = todayKey()) {
+    return restoreRecord("notes", id, studyDate);
   }
 
   async function updateItemReview(id, review, studyDate = todayKey()) {
@@ -694,13 +748,16 @@ export function createIdbStorage(options = {}) {
     saveStudyLog,
     addDailyEntry,
     deleteDailyEntry,
+    restoreDailyEntry,
     registerDailyEntries,
     addTask,
     updateTaskDone,
     upsertItem,
     deleteItem,
+    restoreItem,
     upsertNote,
     deleteNote,
+    restoreNote,
     updateItemReview,
     completeReview,
     restoreItemReview,

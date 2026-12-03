@@ -78,6 +78,13 @@ import {
   wireAuthChange,
   wireAuthCallback
 } from "./syncSetup.js";
+import {
+  createConfirmDialog,
+  createItemDialog,
+  createTaskDialog,
+  createToastController,
+  formatDeleteUndoMessage
+} from "./feedback.js";
 
 const baseStore = createIdbStorage({
   seedState: () => createSampleState(todayKey)
@@ -169,7 +176,9 @@ let reviewHideMeaning = loadReviewHideMeaning();
 let reviewRevealedIds = new Set();
 let reviewSaving = false;
 let reviewUndo = null;
+let deleteUndoToken = null;
 const REVIEW_UNDO_MS = 5000;
+const DELETE_UNDO_MS = 6000;
 const initialQuizSettings = loadQuizSettings();
 let quizQuestionFontSize = initialQuizSettings.questionFontSize;
 let quizReflectInReview = initialQuizSettings.reflectInReview;
@@ -221,6 +230,17 @@ syncCoordinator = createSyncCoordinator({
 function byId(id) {
   return document.getElementById(id);
 }
+
+const toast = createToastController({ byId });
+const confirmModal = createConfirmDialog({ byId });
+const taskModal = createTaskDialog({ byId });
+const itemModal = createItemDialog({
+  byId,
+  kindLabels,
+  safeSourceUrl,
+  sourceProgressInputValue,
+  escapeHtml
+});
 
 function resetPageIndex(...names) {
   names.forEach(name => {
@@ -428,13 +448,13 @@ function bindEvents() {
 
     const addTarget = event.target.closest("[data-add-item]");
     if (addTarget) {
-      await promptAddItem(addTarget.dataset.kind);
+      openAddItemDialog(addTarget.dataset.kind);
       return;
     }
 
     const editTarget = event.target.closest("[data-edit-item]");
     if (editTarget) {
-      await promptEditItem(editTarget.dataset.editItem);
+      openEditItemDialog(editTarget.dataset.editItem);
       return;
     }
 
@@ -565,11 +585,6 @@ function bindEvents() {
         reviewIntervalTarget.dataset.reviewValue,
         { fromKeyboard: event.detail === 0 }
       );
-      return;
-    }
-
-    if (event.target.closest("[data-review-undo]")) {
-      await undoReviewInterval();
       return;
     }
 
@@ -763,6 +778,10 @@ function bindEvents() {
   byId("noteDialogForm").addEventListener("submit", saveNoteDialog);
   byId("wordDialogCancel").addEventListener("click", () => byId("wordDialog").close());
   byId("wordDialogForm").addEventListener("submit", saveWordDialog);
+  toast.bind();
+  confirmModal.bind();
+  taskModal.bind();
+  itemModal.bind();
   // Only the 복습 큐 needs re-rendering: the sidebar 복습 필요 count and the
   // home 복습 항목 stat intentionally stay whole-queue numbers.
   byId("reviewHideMeaning").addEventListener("change", event => {
@@ -992,14 +1011,21 @@ function bindEvents() {
       event.preventDefault();
       byId("globalSearch").focus();
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && currentPage === "review" && reviewUndo
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z"
+      && !document.querySelector("dialog[open]")
+      && !(currentPage === "notes" && notesView === "edit")
       && !event.target?.closest?.("input, textarea, select, [contenteditable='true']")) {
-      event.preventDefault();
-      undoReviewInterval();
+      if (currentPage === "review" && reviewUndo) {
+        event.preventDefault();
+        undoReviewInterval();
+      } else if (deleteUndoToken) {
+        event.preventDefault();
+        toast.triggerAction();
+      }
     }
-    if (event.ctrlKey && event.key.toLowerCase() === "n") {
+    if (event.ctrlKey && event.key.toLowerCase() === "n" && !document.querySelector("dialog[open]")) {
       event.preventDefault();
-      promptAddItem("word");
+      openAddItemDialog("word");
     }
   });
 }
@@ -1208,7 +1234,7 @@ function setSentenceFilter(name, value) {
 async function registerVisibleSentences() {
   const targets = sentenceNoteEntries().filtered.flatMap(sentenceRegistrationTargets);
   if (!targets.length) {
-    window.alert("등록할 문장이 없습니다.");
+    toast.show("등록할 문장이 없습니다.", { tone: "info" });
     return;
   }
   await registerEntries([...new Set(targets.map(entry => entry.id))]);
@@ -1927,9 +1953,18 @@ function leaveNoteEditor() {
   scrollNotesToTop();
 }
 
-function cancelNoteEdit() {
-  if (noteEditorIsDirty() && !window.confirm("저장하지 않은 변경 내용을 버릴까요?")) {
-    return;
+async function cancelNoteEdit() {
+  if (noteEditorIsDirty()) {
+    const confirmed = await confirmModal.confirm({
+      title: "변경 내용 버리기",
+      message: "저장하지 않은 변경 내용을 버릴까요?",
+      confirmLabel: "버리기",
+      cancelLabel: "계속 편집",
+      tone: "danger"
+    });
+    if (!confirmed) {
+      return;
+    }
   }
   leaveNoteEditor();
 }
@@ -2027,15 +2062,29 @@ async function duplicateNote(id) {
 
 async function deleteNote(id) {
   const note = noteById(id);
-  if (!note || !window.confirm(`'${core.noteDisplayTitle(note)}' 노트를 삭제할까요?`)) {
+  if (!note) {
     return;
   }
+  const displayTitle = core.noteDisplayTitle(note);
+  const wasReading = activeNoteId === id && notesView === "read";
   state = await store.deleteNote(id, selectedDate);
   if (activeNoteId === id && notesView !== "edit") {
     notesView = "list";
     activeNoteId = null;
   }
   renderAll();
+  showDeleteUndoToast({
+    kind: "note",
+    label: displayTitle,
+    onUndo: async () => {
+      state = await store.restoreNote(id, selectedDate);
+      if (wasReading && currentPage === "notes" && notesView === "list") {
+        notesView = "read";
+        activeNoteId = id;
+      }
+      renderAll();
+    }
+  });
 }
 
 function focusReviewRow(id) {
@@ -2073,20 +2122,46 @@ async function saveReviewInterval(id, review, { fromKeyboard = false } = {}) {
 }
 
 function showReviewToast(undo) {
-  // A new save replaces the toast: the earlier one is final.
-  clearTimeout(reviewUndo?.timer);
-  reviewUndo = { ...undo, timer: setTimeout(hideReviewToast, REVIEW_UNDO_MS) };
-  const toast = byId("reviewToast");
-  toast.innerHTML = `<span>${escapeHtml(undo.title)} → ${escapeHtml(undo.review)}</span><button class="review-toast-btn" type="button" data-review-undo>되돌리기</button>`;
-  toast.hidden = false;
+  reviewUndo = undo;
+  toast.show(`${undo.title} → ${undo.review}`, {
+    tone: "info",
+    durationMs: REVIEW_UNDO_MS,
+    actionLabel: "되돌리기",
+    onAction: undoReviewInterval,
+    onDismiss: ({ reason }) => {
+      if (reason !== "action" && reviewUndo === undo) {
+        reviewUndo = null;
+      }
+    }
+  });
 }
 
 function hideReviewToast() {
-  clearTimeout(reviewUndo?.timer);
-  reviewUndo = null;
-  const toast = byId("reviewToast");
-  toast.hidden = true;
-  toast.innerHTML = "";
+  if (reviewUndo) {
+    reviewUndo = null;
+    toast.hide("manual");
+  }
+}
+
+function showDeleteUndoToast({ kind, label, onUndo }) {
+  const token = { onUndo };
+  deleteUndoToken = token;
+  toast.show(formatDeleteUndoMessage(kind, label), {
+    tone: "info",
+    durationMs: DELETE_UNDO_MS,
+    actionLabel: "실행 취소",
+    onAction: async () => {
+      if (deleteUndoToken === token) {
+        deleteUndoToken = null;
+      }
+      await onUndo();
+    },
+    onDismiss: ({ reason }) => {
+      if (reason !== "action" && deleteUndoToken === token) {
+        deleteUndoToken = null;
+      }
+    }
+  });
 }
 
 async function undoReviewInterval() {
@@ -2096,7 +2171,8 @@ async function undoReviewInterval() {
   }
   reviewSaving = true;
   try {
-    hideReviewToast();
+    reviewUndo = null;
+    toast.hide("action");
     state = await store.restoreItemReview(undo.id, undo.snapshot, selectedDate);
     renderAll();
     focusReviewRow(undo.id);
@@ -2305,20 +2381,21 @@ function applyQuickFilter(filter) {
   }
 }
 
-async function addTask() {
-  const title = window.prompt("할 일 제목을 입력하세요.");
-  if (!title) {
-    return;
-  }
-  state = await store.addTask({
-    id: nextId("task"),
-    title,
-    note: "웹 미리보기에서 추가한 할 일",
-    tag: "일반",
-    done: false,
-    studyDate: selectedDate
+function addTask() {
+  taskModal.open({
+    onSave: async ({ title, tag, note }) => {
+      state = await store.addTask({
+        id: nextId("task"),
+        title,
+        note,
+        tag,
+        done: false,
+        studyDate: selectedDate
+      });
+      renderAll();
+      toast.show(`'${title}' 할 일을 추가했습니다.`, { tone: "success" });
+    }
   });
-  renderAll();
 }
 
 async function toggleTask(id) {
@@ -2471,7 +2548,7 @@ async function registerLearnedEntries() {
   // word/grammar/expression children.
   const targets = dailyEntriesForSelectedDate().filter(entry => core.entryNeedsRegistration(entry));
   if (!targets.length) {
-    window.alert("등록할 문장, 새 단어, 새 문법, 새 표현이 없습니다.");
+    toast.show("등록할 문장, 새 단어, 새 문법, 새 표현이 없습니다.", { tone: "info" });
     return;
   }
   await registerEntries(targets.map(entry => entry.id));
@@ -2486,22 +2563,24 @@ async function registerEntries(ids, { quiet = false } = {}) {
   const linked = response.result.linked || [];
   const duplicates = response.result.duplicates || [];
   // errors was silently dropped here: the adapter reports per-entry failures
-  // (a failed write) and a missing entry id, and this alert used to show only the
+  // (a failed write) and a missing entry id, and this toast used to show only the
   // registered/duplicate counts - so a partial failure looked like a success.
   // Desktop already listed all four; the shape now matches.
   const errors = response.result.errors || [];
   if (!quiet || duplicates.length || errors.length) {
-    window.alert([
+    const message = [
       registered.length ? `등록 ${registered.length}개` : "",
       linked.length ? `원본 문장 추가 ${linked.length}개` : "",
       duplicates.length ? `중복 ${duplicates.length}개` : "",
       errors.length ? `오류: ${errors.join(", ")}` : ""
-    ].filter(Boolean).join("\n") || "등록된 항목이 없습니다.");
+    ].filter(Boolean).join("\n") || "등록된 항목이 없습니다.";
+    const tone = errors.length ? "error" : registered.length || linked.length ? "success" : "info";
+    toast.show(message, { tone });
   }
   renderAll();
 }
 
-async function promptAddItem(kind) {
+function openAddItemDialog(kind) {
   if (kind === "word") {
     openWordDialog();
     return;
@@ -2510,52 +2589,33 @@ async function promptAddItem(kind) {
     openNoteDialog(kind);
     return;
   }
-  const title = window.prompt(`${kindLabels[kind] || "항목"} 제목을 입력하세요.`);
-  if (!title) {
-    return;
-  }
-  const reading = kind === "source" ? "자료" : window.prompt("읽기/분류를 입력하세요.", "") || "";
-  const meaning = window.prompt("뜻/요약을 입력하세요.", "") || "";
-  const sourceLink = kind === "source" ? normalizeSourceLinkInput(window.prompt("자료 링크를 입력하세요.", "") || "") : "웹 미리보기";
-  if (sourceLink === null) {
-    return;
-  }
-  const sourceProgress = kind === "source" ? normalizeSourceProgressInput(window.prompt("자료 진행률을 입력하세요. (0-100)", "")) : "";
-  state = await store.upsertItem({
-    id: nextId(kind),
+  itemModal.open({
     kind,
-    title,
-    reading,
-    meaning,
-    // No `level`: this used to stamp "N3" on every new item and "웹" on every
-    // 자료, neither of which the user asked for. 레벨/난이도 is free text the user
-    // fills in from the edit dialog, so it starts empty.
-    part: kind === "word" ? "명사" : "",
-    script: kind === "word" ? "한자+히라가나" : "",
-    review: kind === "source" ? "" : "대기",
-    source: sourceLink,
-    note: "",
-    kanji: sourceProgress,
-    studyDate: selectedDate
+    onSave: async fields => {
+      state = await store.upsertItem({
+        id: nextId(kind),
+        kind,
+        title: fields.title,
+        reading: fields.reading,
+        meaning: fields.meaning,
+        // No `level`: this used to stamp "N3" on every new item and "웹" on every
+        // 자료, neither of which the user asked for. 레벨/난이도 is free text the user
+        // fills in from the edit dialog, so it starts empty.
+        part: "",
+        script: "",
+        review: kind === "source" ? "" : "대기",
+        source: kind === "source" ? fields.source : "웹 미리보기",
+        note: "",
+        kanji: kind === "source" ? fields.kanji : "",
+        studyDate: selectedDate
+      });
+      renderAll();
+      openPage(pageForKind(kind));
+    }
   });
-  renderAll();
-  openPage(pageForKind(kind));
 }
 
-function normalizeSourceLinkInput(value) {
-  const rawUrl = String(value || "").trim();
-  if (!rawUrl) {
-    return "";
-  }
-  const url = safeSourceUrl(rawUrl);
-  if (!url) {
-    window.alert("자료 링크는 http:// 또는 https:// URL만 사용할 수 있습니다.");
-    return null;
-  }
-  return url;
-}
-
-async function promptEditItem(id) {
+function openEditItemDialog(id) {
   const item = state.items.find(candidate => candidate.id === id);
   if (!item) {
     return;
@@ -2568,33 +2628,26 @@ async function promptEditItem(id) {
     openNoteDialog(item.kind, item);
     return;
   }
-  const title = window.prompt("제목을 수정하세요.", item.title);
-  if (!title) {
-    return;
-  }
-  const meaning = window.prompt("뜻/요약을 수정하세요.", item.meaning || "") || "";
-  const payload = {
-    ...item,
-    title,
-    meaning,
-    studyDate: selectedDate
-  };
-  if (item.kind === "source") {
-    const sourceLinkInput = window.prompt("자료 링크를 수정하세요.", safeSourceUrl(item.source) || "");
-    const sourceProgress = window.prompt("자료 진행률을 수정하세요. (0-100)", sourceProgressInputValue(item));
-    if (sourceLinkInput !== null) {
-      const sourceLink = normalizeSourceLinkInput(sourceLinkInput);
-      if (sourceLink === null) {
-        return;
+  itemModal.open({
+    kind: item.kind,
+    item,
+    onSave: async fields => {
+      const payload = {
+        ...item,
+        title: fields.title,
+        reading: fields.reading,
+        meaning: fields.meaning,
+        studyDate: selectedDate
+      };
+      if (item.kind === "source") {
+        payload.source = fields.source;
+        payload.kanji = fields.kanji;
       }
-      payload.source = sourceLink;
-    }
-    if (sourceProgress !== null) {
-      payload.kanji = normalizeSourceProgressInput(sourceProgress);
-    }
-  }
-  state = await store.upsertItem(payload);
-  renderAll();
+      state = await store.upsertItem(payload);
+      renderAll();
+    },
+    onDelete: target => deleteItem(target.id)
+  });
 }
 
 let wordDialogItemId = "";
@@ -2698,35 +2751,39 @@ function sourceProgressInputValue(item) {
   return progress > 0 ? String(progress) : "";
 }
 
-function normalizeSourceProgressInput(value) {
-  const textValue = String(value ?? "").trim();
-  if (!textValue) {
-    return "";
-  }
-  const progress = Number(textValue);
-  if (!Number.isFinite(progress)) {
-    return "";
-  }
-  return String(Math.min(100, Math.max(0, Math.round(progress))));
-}
-
 async function deleteItem(id) {
   const item = state.items.find(candidate => candidate.id === id);
-  if (!item || !window.confirm(`${item.title} 항목을 삭제할까요?`)) {
+  if (!item) {
     return false;
   }
   state = await store.deleteItem(id, selectedDate);
   renderAll();
+  showDeleteUndoToast({
+    kind: "item",
+    label: item.title,
+    onUndo: async () => {
+      state = await store.restoreItem(id, selectedDate);
+      renderAll();
+    }
+  });
   return true;
 }
 
 async function deleteDailyEntry(id) {
   const entry = (state.allDailyEntries || state.dailyEntries).find(candidate => candidate.id === id);
-  if (!entry || !window.confirm(`${entry.title} 기록을 삭제할까요?`)) {
+  if (!entry) {
     return;
   }
   state = await store.deleteDailyEntry(id, selectedDate);
   renderAll();
+  showDeleteUndoToast({
+    kind: "dailyEntry",
+    label: entry.title,
+    onUndo: async () => {
+      state = await store.restoreDailyEntry(id, selectedDate);
+      renderAll();
+    }
+  });
 }
 
 function startQuiz(kind) {
@@ -2763,7 +2820,7 @@ function startNoteQuiz(noteId, kind) {
     questionIds
   });
   if (!availability.canStart) {
-    window.alert(noteQuizBlockedMessage(kind, availability));
+    toast.show(noteQuizBlockedMessage(kind, availability), { tone: "info" });
     return;
   }
   if (currentPage !== "quiz") {
@@ -2801,13 +2858,20 @@ async function submitQuizChoice(kind, selectedAnswer) {
 }
 
 async function resetSampleData() {
-  if (!window.confirm("저장된 공부 데이터를 모두 지우고 샘플 데이터로 되돌릴까요? 되돌릴 수 없습니다.")) {
+  const confirmed = await confirmModal.confirm({
+    title: "모든 데이터 초기화",
+    message: "저장된 공부 데이터를 모두 지우고 샘플 데이터로 되돌릴까요? 되돌릴 수 없습니다.",
+    confirmLabel: "초기화",
+    tone: "danger"
+  });
+  if (!confirmed) {
     return;
   }
   state = await store.resetSampleData();
   resetTransientUiState();
   storageStatus = "모든 데이터를 초기화했습니다. (샘플 데이터)";
   renderAll();
+  toast.show("모든 데이터를 샘플 데이터로 초기화했습니다.", { tone: "success" });
 }
 
 async function downloadBackup() {
@@ -2830,10 +2894,11 @@ async function downloadBackup() {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
     setStorageStatus(`백업 다운로드를 시작했습니다: ${fileName}`);
+    toast.show(`백업 다운로드를 시작했습니다: ${fileName}`, { tone: "success" });
   } catch (error) {
     const message = error.message || String(error);
     setStorageStatus(`백업 다운로드 실패: ${message}`);
-    window.alert(`백업 다운로드 실패\n${message}`);
+    toast.show(`백업 다운로드 실패\n${message}`, { tone: "error" });
   }
 }
 
@@ -2845,7 +2910,13 @@ async function loadBackupFromFile(event) {
   }
 
   try {
-    if (!window.confirm("지금 저장된 일본어 공부 데이터를 지우고 선택한 백업으로 교체할까요?")) {
+    const confirmed = await confirmModal.confirm({
+      title: "백업으로 교체",
+      message: "지금 저장된 일본어 공부 데이터를 지우고 선택한 백업으로 교체할까요?",
+      confirmLabel: "교체",
+      tone: "danger"
+    });
+    if (!confirmed) {
       return;
     }
     const backup = core.parseBackupFile(await file.text());
@@ -2853,10 +2924,11 @@ async function loadBackupFromFile(event) {
     resetTransientUiState();
     storageStatus = `백업 교체 완료: ${file.name}`;
     renderAll();
+    toast.show(`백업 교체를 완료했습니다: ${file.name}`, { tone: "success" });
   } catch (error) {
     const message = error.message || String(error);
     setStorageStatus(`백업 교체 실패: ${message}`);
-    window.alert(`백업 교체 실패\n${message}`);
+    toast.show(`백업 교체 실패\n${message}`, { tone: "error" });
   } finally {
     input.value = "";
   }
@@ -2870,7 +2942,13 @@ async function mergeBackupFromFile(event) {
   }
 
   try {
-    if (!window.confirm("선택한 백업 데이터를 현재 데이터에 합칠까요? 겹치는 항목은 더 최근에 수정된 쪽이 남습니다.")) {
+    const confirmed = await confirmModal.confirm({
+      title: "백업 합치기",
+      message: "선택한 백업 데이터를 현재 데이터에 합칠까요? 겹치는 항목은 더 최근에 수정된 쪽이 남습니다.",
+      confirmLabel: "합치기",
+      tone: "primary"
+    });
+    if (!confirmed) {
       return;
     }
     const backup = core.parseBackupFile(await file.text());
@@ -2880,10 +2958,11 @@ async function mergeBackupFromFile(event) {
     resetTransientUiState();
     storageStatus = `백업 합치기 완료: ${file.name} · 추가 ${result.summary.added}개, 갱신 ${result.summary.updated}개, 중복 제외 ${result.summary.skipped}개`;
     renderAll();
+    toast.show(storageStatus, { tone: "success" });
   } catch (error) {
     const message = error.message || String(error);
     setStorageStatus(`백업 합치기 실패: ${message}`);
-    window.alert(`백업 합치기 실패\n${message}`);
+    toast.show(`백업 합치기 실패\n${message}`, { tone: "error" });
   } finally {
     input.value = "";
   }
@@ -2897,7 +2976,9 @@ function resetTransientUiState() {
   wordQuiz = emptyQuiz();
   kanjiQuiz = emptyQuiz();
   reviewRevealedIds = new Set();
-  hideReviewToast();
+  reviewUndo = null;
+  deleteUndoToken = null;
+  toast.hide("manual");
   byId("globalSearch").value = "";
 }
 
@@ -2978,18 +3059,7 @@ function isNativePlatform() {
 // and neither is ever spoken). So a single hardcoded "ja-JP" is correct for
 // every call site; there is no Korean text path through speak().
 function showSpeechNotice(message) {
-  let notice = document.getElementById("speechNotice");
-  if (!notice) {
-    notice = document.createElement("div");
-    notice.id = "speechNotice";
-    notice.setAttribute("role", "status");
-    notice.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1000;padding:10px 16px;border-radius:8px;background:#2b2b2b;color:#fff;font-size:14px;pointer-events:none;";
-    document.body.appendChild(notice);
-  }
-  notice.textContent = message;
-  notice.hidden = false;
-  window.clearTimeout(showSpeechNotice.timer);
-  showSpeechNotice.timer = window.setTimeout(() => { notice.hidden = true; }, 4200);
+  toast.show(message, { tone: "info", durationMs: 4200 });
 }
 
 // Provider order: desktop VOICEVOX (falls back to the browser voice when the
@@ -3222,7 +3292,8 @@ function syncCtx() {
     getSelectedDate: () => selectedDate,
     loadState: date => baseStore.getState(date),
     resetTransientUiState,
-    renderAll
+    renderAll,
+    showToast: (message, options) => toast.show(message, options)
   };
 }
 

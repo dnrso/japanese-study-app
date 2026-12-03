@@ -1377,33 +1377,6 @@ mark {
   color: var(--accent-deep);
 }
 
-.review-toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom));
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: calc(100vw - 32px);
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--text);
-  color: var(--surface);
-  font-size: 14px;
-  font-weight: 750;
-  box-shadow: var(--shadow);
-  transform: translateX(-50%);
-}
-
-.review-toast-btn {
-  padding: 0;
-  background: transparent;
-  color: var(--accent-soft);
-  font-weight: 850;
-  text-decoration: underline;
-}
-
 /* 원본 문장 링크로 이동해 온 카드를 잠깐 강조한다. */
 .sentence-row.is-jump-target {
   border-color: var(--accent);

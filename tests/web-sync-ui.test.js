@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { applySyncResult } from "../apps/web/src/syncSetup.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applySyncResult, signInWithGoogle } from "../apps/web/src/syncSetup.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function createCtx() {
   return {
@@ -52,5 +56,33 @@ describe("applySyncResult", () => {
       expect(ctx.resetTransientUiState).not.toHaveBeenCalled();
       expect(ctx.renderAll).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe("signInWithGoogle notifications", () => {
+  it("reports skipped and thrown login errors via ctx.showToast instead of window.alert", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const status = { textContent: "" };
+    const showToast = vi.fn();
+
+    await signInWithGoogle({
+      byId: id => (id === "accountStatus" ? status : null),
+      sync: { signInWithGoogle: async () => ({ skipped: true, reason: "disabled" }) },
+      showToast
+    });
+    expect(showToast).toHaveBeenLastCalledWith("이 환경에서는 로그인을 사용할 수 없습니다.", { tone: "error" });
+    expect(status.textContent).toBe("이 환경에서는 로그인을 사용할 수 없습니다.");
+
+    await signInWithGoogle({
+      byId: id => (id === "accountStatus" ? status : null),
+      sync: {
+        signInWithGoogle: async () => {
+          throw new Error("popup blocked");
+        }
+      },
+      showToast
+    });
+    expect(showToast).toHaveBeenLastCalledWith("Google 로그인 실패: popup blocked", { tone: "error" });
+    expect(status.textContent).toBe("Google 로그인 실패: popup blocked");
   });
 });

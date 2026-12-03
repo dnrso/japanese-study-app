@@ -45,11 +45,24 @@
     grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   }
 
-  /* Topbar: single compact row, safe-area aware */
+  :root {
+    --topbar-height: calc(100px + env(safe-area-inset-top));
+  }
+
+  .app {
+    grid-template-rows: auto 1fr;
+  }
+
+  /* Topbar: sticky header with brand/search row and top menu bar row */
   .topbar {
-    padding-top: calc(8px + env(safe-area-inset-top));
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    padding: calc(8px + env(safe-area-inset-top)) 10px 6px;
     flex-wrap: wrap;
-    row-gap: 8px;
+    row-gap: 6px;
+    column-gap: 10px;
+    background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -83,19 +96,20 @@
     order: 3;
   }
 
-  /* Tabbar becomes the fixed bottom navigation */
+  /* Tabbar stays at the top inside the sticky topbar */
   .tabbar {
-    order: 0;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
+    order: 4;
+    position: static;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    z-index: auto;
+    flex: 0 0 100%;
     height: auto;
     width: 100%;
     margin: 0;
-    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
-    background: var(--surface);
+    padding: 6px 0 0;
+    background: transparent;
     border-top: 1px solid var(--line);
     overflow-x: auto;
     overflow-y: hidden;
@@ -108,7 +122,8 @@
   }
 
   .tab {
-    min-height: 48px;
+    min-height: 36px;
+    padding: 6px 10px;
     flex: 0 0 auto;
   }
 
@@ -129,13 +144,13 @@
     width: 100%;
     border-right: 0;
     border-top: 1px solid var(--line);
-    padding-bottom: calc(14px + 64px + env(safe-area-inset-bottom));
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
   }
 
   .main {
     order: 1;
     padding: 12px;
-    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
 
   /* Temporary horizontal ad placeholder, shown only on mobile, sitting
@@ -344,8 +359,8 @@
   }
 
   .tab {
-    padding: 7px 8px;
-    font-size: 11px;
+    padding: 6px 9px;
+    font-size: 12px;
   }
 }
 
@@ -375,5 +390,33 @@
 
   .review-row-actions {
     flex-wrap: wrap;
+  }
+
+  /* Safe-area aware bottom offset for mobile gesture areas (tabbar sits in topbar). */
+  .app-toast-host {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+  }
+
+  .app-toast {
+    width: 100%;
+    max-width: 460px;
+  }
+
+  .app-toast-action {
+    min-height: 32px;
+    padding: 6px 10px;
+  }
+
+  .app-toast-close {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 480px) {
+  .item-dialog .form-grid {
+    grid-template-columns: 1fr;
   }
 }

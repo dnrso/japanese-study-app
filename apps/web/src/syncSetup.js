@@ -20,7 +20,7 @@ import { App } from "@capacitor/app";
 //   byId, sync, syncCoordinator,
 //   getAccountSession, setAccountSession,
 //   getAiSentenceAnalysisEnabled, setAiSentenceAnalysisEnabled,
-//   updateDailyEntryPlaceholder
+//   updateDailyEntryPlaceholder, showToast
 // }
 
 // Custom URL scheme Supabase redirects back to after Google OAuth completes
@@ -115,8 +115,8 @@ export async function signInWithGoogle(ctx) {
   } catch (error) {
     console.error("Google 로그인 처리 중 예외 발생:", error);
     const message = `Google 로그인 실패: ${error?.message || error}`;
-    window.alert(message);
-    const status = byId("accountStatus");
+    ctx.showToast?.(message, { tone: "error" });
+    const status = byId?.("accountStatus");
     if (status) {
       status.textContent = message;
     }
@@ -129,8 +129,8 @@ export async function signInWithGoogle(ctx) {
     const message = result.reason === "disabled"
       ? "이 환경에서는 로그인을 사용할 수 없습니다."
       : `Google 로그인 실패: ${result.error?.message || result.reason}`;
-    window.alert(message);
-    const status = byId("accountStatus");
+    ctx.showToast?.(message, { tone: "error" });
+    const status = byId?.("accountStatus");
     if (status) {
       status.textContent = message;
     }

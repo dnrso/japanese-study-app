@@ -98,6 +98,9 @@ export function renderAppShell(byId) {
           ${cardPageTemplate("grammar", "grammar-detail", "문법 노트", "grammarCards", "+ 문법 추가")}
           ${cardPageTemplate("expression", "expressions-list", "표현 · 관용구", "expressionCards", "+ 표현 추가", "expressions")}
           ${noteDialogTemplate()}
+          ${itemDialogTemplate()}
+          ${taskDialogTemplate()}
+          ${confirmDialogTemplate()}
           ${kanjiPageTemplate()}
           ${quizPageTemplate()}
           ${reviewPageTemplate()}
@@ -106,6 +109,7 @@ export function renderAppShell(byId) {
           ${settingsPageTemplate()}
         </main>
       </div>
+      ${appToastTemplate()}
     </div>
   `;
 }
@@ -353,6 +357,72 @@ function noteDialogTemplate() {
   `;
 }
 
+// Add/edit dialog for 자료 and general items outside wordDialog / noteDialog.
+function itemDialogTemplate() {
+  return `
+    <dialog class="item-dialog" id="itemDialog" aria-labelledby="itemDialogTitle">
+      <form method="dialog" id="itemDialogForm" novalidate>
+        <h2 class="panel-title" id="itemDialogTitle">항목 추가</h2>
+        <div id="itemDialogFields"></div>
+        <p class="dialog-error" id="itemDialogError" role="alert" hidden></p>
+        <div class="item-dialog-actions">
+          <button class="ghost-btn dialog-delete-btn" type="button" id="itemDialogDelete" hidden>삭제</button>
+          <button class="ghost-btn" type="button" value="cancel" id="itemDialogCancel">취소</button>
+          <button class="primary-btn" type="submit" value="save">저장</button>
+        </div>
+      </form>
+    </dialog>
+  `;
+}
+
+function taskDialogTemplate() {
+  return `
+    <dialog class="item-dialog" id="taskDialog" aria-labelledby="taskDialogTitle">
+      <form method="dialog" id="taskDialogForm" novalidate>
+        <h2 class="panel-title" id="taskDialogTitle">할 일 추가</h2>
+        <div class="form-grid" id="taskDialogFields">
+          <label class="form-field form-field-wide"><span>할 일 <em>*</em></span><input name="title" required maxlength="120" placeholder="예: 단어 10개 복습하기" /></label>
+          <label class="form-field"><span>태그</span><input name="tag" maxlength="30" placeholder="일반" /></label>
+          <label class="form-field"><span>메모</span><input name="note" maxlength="200" placeholder="선택 입력" /></label>
+        </div>
+        <p class="dialog-error" id="taskDialogError" role="alert" hidden></p>
+        <div class="item-dialog-actions">
+          <button class="ghost-btn" type="button" value="cancel" id="taskDialogCancel">취소</button>
+          <button class="primary-btn" type="submit" value="save">저장</button>
+        </div>
+      </form>
+    </dialog>
+  `;
+}
+
+function confirmDialogTemplate() {
+  return `
+    <dialog class="item-dialog confirm-dialog" id="confirmDialog" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogMessage">
+      <form method="dialog" id="confirmDialogForm">
+        <h2 class="panel-title" id="confirmDialogTitle">확인</h2>
+        <p class="confirm-dialog-message" id="confirmDialogMessage"></p>
+        <div class="item-dialog-actions">
+          <button class="ghost-btn" type="button" value="cancel" id="confirmDialogCancel">취소</button>
+          <button class="primary-btn" type="submit" value="confirm" id="confirmDialogConfirm">확인</button>
+        </div>
+      </form>
+    </dialog>
+  `;
+}
+
+function appToastTemplate() {
+  return `
+    <div class="app-toast-host" id="appToastHost" aria-live="polite" role="status">
+      <div class="app-toast" id="appToast" hidden>
+        <span class="app-toast-dot" aria-hidden="true"></span>
+        <span class="app-toast-message" id="appToastMessage"></span>
+        <button class="app-toast-action" id="appToastAction" type="button" hidden></button>
+        <button class="app-toast-close" id="appToastClose" type="button" aria-label="알림 닫기">✕</button>
+      </div>
+    </div>
+  `;
+}
+
 function kanjiPageTemplate() {
   return `
     <section class="page hidden-page" id="kanji">
@@ -460,7 +530,6 @@ function reviewPageTemplate() {
         </div>
         <div class="review-progress" id="reviewProgress"></div>
         <div class="review-list" id="reviewCards"></div>
-        <div class="review-toast" id="reviewToast" role="status" aria-live="polite" hidden></div>
       </section>
     </section>
   `;
