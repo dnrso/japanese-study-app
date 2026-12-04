@@ -1,4 +1,9 @@
-import { getSupabaseClient } from "./client.js";
+import {
+  getSupabaseClient,
+  hasAuthCallbackInUrl,
+  hasStoredSupabaseSession,
+  isSupabaseConfigured
+} from "./client.js";
 import {
   getSession as getSupabaseSession,
   onAuthChange as onSupabaseAuthChange,
@@ -10,6 +15,13 @@ import { pullSnapshot, pushSnapshot } from "./snapshot.js";
 import { runSnapshotSync } from "./syncRun.js";
 
 export { createSyncCoordinator, createSyncingStorage } from "./coordinator.js";
+export {
+  getSupabaseClient,
+  hasAuthCallbackInUrl,
+  hasStoredSupabaseSession,
+  isSupabaseConfigured,
+  resetSupabaseClientCache
+} from "./client.js";
 
 async function readErrorResponseData(error) {
   const response = error?.context;
@@ -30,12 +42,65 @@ async function readErrorResponseData(error) {
   }
 }
 
-export function createSupabaseSync({ storage, mergeSnapshots }) {
-  const supabase = getSupabaseClient();
-  const isEnabled = Boolean(supabase);
+export function createSupabaseSync({
+  storage,
+  mergeSnapshots,
+  getClient = () => getSupabaseClient(),
+  isEnabled: isEnabledOverride,
+  shouldEagerLoadAuth = () => hasStoredSupabaseSession() || hasAuthCallbackInUrl()
+}) {
+  const isEnabled = typeof isEnabledOverride === "boolean"
+    ? isEnabledOverride
+    : isSupabaseConfigured();
+
+  let resolvedClient = null;
+  let clientPromise = null;
+  const authListeners = new Set();
+  let unsubscribeSupabaseAuth = null;
+
+  function notifyAuthListeners(session) {
+    authListeners.forEach(listener => listener(session));
+  }
+
+  function attachSupabaseAuth(client) {
+    if (!client || unsubscribeSupabaseAuth || authListeners.size === 0) {
+      return;
+    }
+    unsubscribeSupabaseAuth = onSupabaseAuthChange(client, session => {
+      notifyAuthListeners(session);
+    });
+  }
+
+  async function ensureClient() {
+    if (!isEnabled) {
+      return null;
+    }
+    if (resolvedClient) {
+      attachSupabaseAuth(resolvedClient);
+      return resolvedClient;
+    }
+    if (!clientPromise) {
+      clientPromise = Promise.resolve()
+        .then(() => getClient())
+        .then(client => {
+          resolvedClient = client || null;
+          attachSupabaseAuth(resolvedClient);
+          return resolvedClient;
+        })
+        .catch(error => {
+          clientPromise = null;
+          throw error;
+        });
+    }
+    return clientPromise;
+  }
 
   async function getSession() {
     if (!isEnabled) {
+      return null;
+    }
+    const supabase = await ensureClient();
+    if (!supabase) {
       return null;
     }
     return getSupabaseSession(supabase);
@@ -46,7 +111,41 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
       Promise.resolve().then(() => cb(null));
       return () => {};
     }
-    return onSupabaseAuthChange(supabase, cb);
+
+    authListeners.add(cb);
+
+    if (resolvedClient) {
+      attachSupabaseAuth(resolvedClient);
+      void getSupabaseSession(resolvedClient).then(session => {
+        if (authListeners.has(cb)) {
+          cb(session);
+        }
+      });
+    } else if (shouldEagerLoadAuth()) {
+      void ensureClient().catch(error => {
+        console.error("Supabase 클라이언트 로드 실패:", error);
+        if (authListeners.has(cb)) {
+          cb(null);
+        }
+      });
+    } else {
+      // Signed-out visitor with no stored session or OAuth callback: report
+      // null immediately and defer downloading @supabase/supabase-js until the
+      // user explicitly triggers login or a native auth callback arrives.
+      Promise.resolve().then(() => {
+        if (authListeners.has(cb)) {
+          cb(null);
+        }
+      });
+    }
+
+    return () => {
+      authListeners.delete(cb);
+      if (authListeners.size === 0 && unsubscribeSupabaseAuth) {
+        unsubscribeSupabaseAuth();
+        unsubscribeSupabaseAuth = null;
+      }
+    };
   }
 
   async function syncNow() {
@@ -55,7 +154,11 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
     }
 
     try {
-      const session = await getSession();
+      const supabase = await ensureClient();
+      if (!supabase) {
+        return { skipped: true, reason: "disabled" };
+      }
+      const session = await getSupabaseSession(supabase);
       if (!session) {
         return { skipped: true, reason: "no-session" };
       }
@@ -83,6 +186,10 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
     }
 
     try {
+      const supabase = await ensureClient();
+      if (!supabase) {
+        return { skipped: true, reason: "disabled" };
+      }
       const { data, error } = await signInWithSupabaseOAuth(supabase, {
         provider: "google",
         redirectTo,
@@ -110,6 +217,10 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
     }
 
     try {
+      const supabase = await ensureClient();
+      if (!supabase) {
+        return { skipped: true, reason: "disabled" };
+      }
       const parsed = new URL(url);
       const code = parsed.searchParams.get("code");
       if (code) {
@@ -143,6 +254,10 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
     if (!isEnabled) {
       return;
     }
+    const supabase = await ensureClient();
+    if (!supabase) {
+      return;
+    }
     await supabase.auth.signOut();
   }
 
@@ -152,7 +267,11 @@ export function createSupabaseSync({ storage, mergeSnapshots }) {
     }
 
     try {
-      const session = await getSession();
+      const supabase = await ensureClient();
+      if (!supabase) {
+        return { skipped: true, reason: "disabled" };
+      }
+      const session = await getSupabaseSession(supabase);
       if (!session) {
         return { skipped: true, reason: "no-session" };
       }

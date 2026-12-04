@@ -1,0 +1,442 @@
+import * as core from "@nihongo-study/core";
+import { dateKey as toDateKey, todayKey } from "@nihongo-study/storage-core";
+import {
+  entryFormatHelp,
+  kindLabels,
+  manualEntryPlaceholders,
+  renderCalendarPage,
+  renderLearnedSectionsPage,
+  renderTodayPage,
+  sentenceEntryExample
+} from "@nihongo-study/ui";
+import { escapeHtml } from "./templates.js";
+
+const AI_SENTENCE_ANALYSIS_PLACEHOLDER = "한국어 또는 일본어 문장을 입력하세요 *AI 문장 분석 사용";
+const AI_SENTENCE_ANALYSIS_MAX_LENGTH = core.AI_ANALYSIS_LIMITS.maxChars;
+const AI_SENTENCE_ANALYSIS_TOO_LONG_MESSAGE = "문장은 300자 이내로 입력해 주세요.";
+
+// Controller for 오늘 공부 tab: study calendar, sentence/manual entry input,
+// AI sentence analysis, registration, daily tasks and entry deletion.
+export function createTodayController(ctx) {
+  let calendarCollapsed = false;
+  let entryMode = "sentence";
+  let aiSentenceAnalysisInProgress = false;
+  let aiSentenceAnalysisEnabled = false;
+  let dailyEntryInputDefaultPlaceholder = "";
+
+  function updateDailyEntryPlaceholder() {
+    const input = ctx.byId("dailyEntryInput");
+    if (!input) {
+      return;
+    }
+    input.placeholder = aiSentenceAnalysisEnabled
+      ? AI_SENTENCE_ANALYSIS_PLACEHOLDER
+      : dailyEntryInputDefaultPlaceholder;
+  }
+
+  function updateDailyEntryMaxLength() {
+    const input = ctx.byId("dailyEntryInput");
+    if (!input) {
+      return;
+    }
+    if (aiSentenceAnalysisEnabled) {
+      input.maxLength = AI_SENTENCE_ANALYSIS_MAX_LENGTH;
+    } else {
+      input.removeAttribute("maxlength");
+    }
+  }
+
+  function updateManualEntryPlaceholder() {
+    if (entryMode !== "sentence") {
+      const input = ctx.byId("manualEntryInput");
+      if (input) {
+        input.placeholder = manualEntryPlaceholders[entryMode];
+      }
+    }
+  }
+
+  function activeEntryInput() {
+    return ctx.byId(entryMode === "sentence" ? "dailyEntryInput" : "manualEntryInput");
+  }
+
+  function setAiSentenceAnalysisBusy(busy) {
+    aiSentenceAnalysisInProgress = busy;
+    const addButton = ctx.byId("addDailyEntryBtn");
+    const checkbox = ctx.byId("aiSentenceAnalysisCheckbox");
+    if (addButton) {
+      addButton.disabled = busy;
+      addButton.textContent = busy ? "분석 중" : "문장 추가";
+    }
+    if (checkbox) {
+      checkbox.disabled = busy;
+    }
+  }
+
+  function setAiSentenceAnalysisStatus(message) {
+    const element = ctx.byId("aiSentenceAnalysisStatus");
+    if (element) {
+      element.textContent = message;
+    }
+  }
+
+  function aiAnalysisLimitsMessage() {
+    const { perMinute, perDay, maxChars } = core.AI_ANALYSIS_LIMITS;
+    return `AI 문장 분석 사용 중 — 제한: 분당 ${perMinute}회 · 하루 ${perDay}회 · 최대 ${maxChars}자`;
+  }
+
+  // 오늘 공부 input tabs: 문장 uses the structured sentence box (+ AI analysis);
+  // 단어/문법/표현 share the single-item box.
+  function setEntryMode(mode) {
+    entryMode = mode;
+    const manual = mode !== "sentence";
+    document.querySelectorAll("[data-entry-mode]").forEach(tab => {
+      const active = tab.dataset.entryMode === mode;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+    ctx.byId("sentenceEntryFields").hidden = manual;
+    ctx.byId("manualEntryFields").hidden = !manual;
+    ctx.byId("addDailyEntryBtn").hidden = manual;
+    ctx.byId("addManualEntryBtn").hidden = !manual;
+    ctx.byId("addManualEntryBtn").textContent = `${kindLabels[mode] || "항목"} 추가`;
+    ctx.byId("aiSentenceAnalysisStatus").hidden = manual;
+    updateManualEntryPlaceholder();
+    ctx.byId("entryFormatHelp").innerHTML = entryFormatHelp(mode, { escapeHtml });
+    activeEntryInput().focus();
+  }
+
+  function applyCalendarCollapsedState() {
+    const panel = ctx.byId("today-calendar");
+    const toggleBtn = ctx.byId("calendarToggleBtn");
+    if (!panel || !toggleBtn) {
+      return;
+    }
+    panel.classList.toggle("calendar-collapsed", calendarCollapsed);
+    toggleBtn.setAttribute("aria-expanded", String(!calendarCollapsed));
+  }
+
+  function toggleCalendarCollapsed() {
+    calendarCollapsed = !calendarCollapsed;
+    applyCalendarCollapsedState();
+  }
+
+  function renderCalendar() {
+    const state = ctx.getState();
+    ctx.applyPagePatch(renderCalendarPage({
+      calendarMonth: ctx.getCalendarMonth(),
+      selectedDate: ctx.getSelectedDate(),
+      todayDate: todayKey(),
+      studyDays: state.studyDays,
+      toDateKey,
+      unregisteredDates: core.unregisteredStudyDates(state.allDailyEntries || state.dailyEntries)
+    }));
+    applyCalendarCollapsedState();
+  }
+
+  function moveCalendarMonth(offset) {
+    const [year, month] = ctx.getCalendarMonth().split("-").map(Number);
+    const next = new Date(year, month - 1 + offset, 1);
+    ctx.setCalendarMonth(toDateKey(next).slice(0, 7));
+    renderCalendar();
+  }
+
+  function renderToday() {
+    updateManualEntryPlaceholder();
+    const entries = ctx.dailyEntriesForSelectedDate();
+    ctx.applyPagePatch(renderTodayPage({
+      selectedDate: ctx.getSelectedDate(),
+      sentenceEntries: core.rootSentenceEntries(entries),
+      unregisteredCount: entries.filter(entry => core.entryNeedsRegistration(entry)).length,
+      helpers: {
+        ...ctx.renderHelpers({ marks: false }),
+        entryToCandidate: core.dailyEntryToCandidate,
+        linkedEntriesForSentence: ctx.linkedEntriesForSentence
+      }
+    }));
+  }
+
+  function renderLearnedSections() {
+    ctx.applyPagePatch(renderLearnedSectionsPage({
+      entriesByKind: {
+        word: ctx.dailyEntriesByKind("word"),
+        grammar: ctx.dailyEntriesByKind("grammar"),
+        expression: ctx.dailyEntriesByKind("expression")
+      },
+      helpers: ctx.renderHelpers({ marks: false })
+    }));
+  }
+
+  function addTask() {
+    ctx.taskModal.open({
+      onSave: async ({ title, tag, note }) => {
+        ctx.setState(await ctx.store.addTask({
+          id: ctx.nextId("task"),
+          title,
+          note,
+          tag,
+          done: false,
+          studyDate: ctx.getSelectedDate()
+        }));
+        ctx.renderAll();
+        ctx.toast.show(`'${title}' 할 일을 추가했습니다.`, { tone: "success" });
+      }
+    });
+  }
+
+  async function toggleTask(id) {
+    const task = ctx.getState().tasks.find(candidate => candidate.id === id);
+    if (!task) {
+      return;
+    }
+    ctx.setState(await ctx.store.updateTaskDone(task.id, !task.done, ctx.getSelectedDate()));
+    ctx.renderAll();
+  }
+
+  async function addDailyEntryFromInput() {
+    if (aiSentenceAnalysisInProgress) {
+      return;
+    }
+    const input = ctx.byId("dailyEntryInput");
+    const rawInput = input.value.trim();
+    if (!rawInput) {
+      input.focus();
+      return;
+    }
+
+    let rawText = rawInput;
+    if (!aiSentenceAnalysisEnabled && core.looksLikeSentenceBlockAttempt(rawInput)) {
+      const diagnosis = core.diagnoseSentenceBlockStructure(rawInput);
+      if (!diagnosis.valid) {
+        setAiSentenceAnalysisStatus(`문장 형식이 올바르지 않습니다. 누락: ${diagnosis.missing.join(", ")}`);
+        return;
+      }
+    }
+    if (aiSentenceAnalysisEnabled) {
+      if (!ctx.getAccountSession()) {
+        setAiSentenceAnalysisStatus("로그인 유저만 사용 가능합니다. (설정탭)");
+        return;
+      }
+      if (rawInput.length > AI_SENTENCE_ANALYSIS_MAX_LENGTH) {
+        setAiSentenceAnalysisStatus(AI_SENTENCE_ANALYSIS_TOO_LONG_MESSAGE);
+        return;
+      }
+
+      setAiSentenceAnalysisBusy(true);
+      setAiSentenceAnalysisStatus("AI 문장 분석 중입니다.");
+      try {
+        const invokeResult = await ctx.sync.invokeFunction("analyze-sentence", { sentence: rawInput });
+        if (invokeResult.skipped) {
+          const message = invokeResult.reason === "no-session"
+            ? "로그인 유저만 사용 가능합니다."
+            : invokeResult.reason === "disabled"
+              ? "Supabase 환경변수가 설정되지 않았습니다."
+              : `AI 분석 요청이 실패했습니다: ${invokeResult.error?.message || invokeResult.reason}`;
+          setAiSentenceAnalysisStatus(message);
+          return;
+        }
+
+        const result = invokeResult.data;
+        if (!result?.ok) {
+          const reasonMessages = {
+            "too-long": AI_SENTENCE_ANALYSIS_TOO_LONG_MESSAGE,
+            "rate-limited-minute": "AI 분석은 1분에 한 번만 사용할 수 있습니다. 잠시 후 다시 시도해 주세요.",
+            "rate-limited-daily": "오늘의 AI 분석 사용량(100회)을 모두 사용했습니다."
+          };
+          setAiSentenceAnalysisStatus(result?.message || reasonMessages[result?.reason] || "AI 분석 요청이 실패했습니다.");
+          return;
+        }
+        if (!core.hasValidSentenceBlockStructure(result.rawText)) {
+          setAiSentenceAnalysisStatus("AI 분석 결과가 올바른 형식이 아닙니다. 다시 시도해 주세요.");
+          return;
+        }
+        rawText = result.rawText;
+        setAiSentenceAnalysisStatus("AI 분석 결과를 문장 카드에 추가했습니다.");
+      } catch (error) {
+        const message = error.message || String(error);
+        setAiSentenceAnalysisStatus(`AI 분석 요청이 실패했습니다: ${message}`);
+        return;
+      } finally {
+        setAiSentenceAnalysisBusy(false);
+      }
+    }
+
+    const selectedDate = ctx.getSelectedDate();
+    let nextState = await ctx.store.addDailyEntry({
+      studyDate: selectedDate,
+      kind: "sentence",
+      rawText
+    });
+    nextState = await ctx.store.saveStudyLog({
+      studyDate: selectedDate,
+      minutes: Math.min(90, Number(nextState.studyLog.minutes || 0) + 10),
+      summary: nextState.studyLog.summary || "오늘 추가한 문장을 복습하세요.",
+      note: nextState.studyLog.note || ""
+    });
+    ctx.setState(nextState);
+    input.value = "";
+    if (!aiSentenceAnalysisEnabled) {
+      setAiSentenceAnalysisStatus("");
+    }
+    ctx.renderAll();
+  }
+
+  async function addManualEntryFromInput() {
+    const input = ctx.byId("manualEntryInput");
+    const rawText = input.value.trim();
+    const kind = entryMode;
+    if (!rawText) {
+      input.focus();
+      return;
+    }
+    ctx.setState(await ctx.store.addDailyEntry({
+      studyDate: ctx.getSelectedDate(),
+      kind,
+      rawText
+    }));
+    input.value = "";
+    ctx.renderAll();
+  }
+
+  // A single row's 등록 button only speaks up when something went wrong; the
+  // row's own check mark is the success feedback.
+  async function registerEntries(ids, { quiet = false } = {}) {
+    const response = await ctx.store.registerDailyEntries(ids, ctx.getSelectedDate());
+    ctx.setState(response.state);
+    const registered = response.result.registered || [];
+    const linked = response.result.linked || [];
+    const duplicates = response.result.duplicates || [];
+    const errors = response.result.errors || [];
+    if (!quiet || duplicates.length || errors.length) {
+      const message = [
+        registered.length ? `등록 ${registered.length}개` : "",
+        linked.length ? `원본 문장 추가 ${linked.length}개` : "",
+        duplicates.length ? `중복 ${duplicates.length}개` : "",
+        errors.length ? `오류: ${errors.join(", ")}` : ""
+      ].filter(Boolean).join("\n") || "등록된 항목이 없습니다.";
+      const tone = errors.length ? "error" : registered.length || linked.length ? "success" : "info";
+      ctx.toast.show(message, { tone });
+    }
+    ctx.renderAll();
+  }
+
+  async function registerLearnedEntries() {
+    // Sentences are registerable too (they become 문장 items), so the
+    // button collects unregistered entries of every kind, not just the
+    // word/grammar/expression children.
+    const targets = ctx.dailyEntriesForSelectedDate().filter(entry => core.entryNeedsRegistration(entry));
+    if (!targets.length) {
+      ctx.toast.show("등록할 문장, 새 단어, 새 문법, 새 표현이 없습니다.", { tone: "info" });
+      return;
+    }
+    await registerEntries(targets.map(entry => entry.id));
+  }
+
+  async function deleteDailyEntry(id) {
+    const state = ctx.getState();
+    const entry = (state.allDailyEntries || state.dailyEntries).find(candidate => candidate.id === id);
+    if (!entry) {
+      return;
+    }
+    const selectedDate = ctx.getSelectedDate();
+    ctx.setState(await ctx.store.deleteDailyEntry(id, selectedDate));
+    ctx.renderAll();
+    ctx.showDeleteUndoToast({
+      kind: "dailyEntry",
+      label: entry.title,
+      onUndo: async () => {
+        ctx.setState(await ctx.store.restoreDailyEntry(id, ctx.getSelectedDate()));
+        ctx.renderAll();
+      }
+    });
+  }
+
+  function bindEvents() {
+    dailyEntryInputDefaultPlaceholder = ctx.byId("dailyEntryInput")?.placeholder || "";
+
+    ctx.byId("addTaskBtn")?.addEventListener("click", addTask);
+    ctx.byId("prevMonthBtn")?.addEventListener("click", () => moveCalendarMonth(-1));
+    ctx.byId("nextMonthBtn")?.addEventListener("click", () => moveCalendarMonth(1));
+    ctx.byId("calendarToggleBtn")?.addEventListener("click", toggleCalendarCollapsed);
+    ctx.byId("todayBtn")?.addEventListener("click", async () => {
+      const today = todayKey();
+      ctx.setSelectedDate(today);
+      ctx.setCalendarMonth(today.slice(0, 7));
+      await ctx.refreshState();
+    });
+
+    ctx.byId("addDailyEntryBtn")?.addEventListener("click", addDailyEntryFromInput);
+    ctx.byId("aiSentenceAnalysisCheckbox")?.addEventListener("click", event => {
+      if (event.target.checked && !ctx.getAccountSession()) {
+        event.preventDefault();
+        event.target.checked = false;
+        setAiSentenceAnalysisStatus("로그인 유저만 사용 가능합니다.");
+      }
+    });
+    ctx.byId("aiSentenceAnalysisCheckbox")?.addEventListener("change", event => {
+      aiSentenceAnalysisEnabled = event.target.checked;
+      updateDailyEntryPlaceholder();
+      updateDailyEntryMaxLength();
+      setAiSentenceAnalysisStatus(aiSentenceAnalysisEnabled && ctx.getAccountSession() ? aiAnalysisLimitsMessage() : "");
+    });
+    ctx.byId("addManualEntryBtn")?.addEventListener("click", addManualEntryFromInput);
+    ctx.byId("registerLearnedBtn")?.addEventListener("click", registerLearnedEntries);
+
+    const helpEl = ctx.byId("entryFormatHelp");
+    if (helpEl) {
+      helpEl.innerHTML = entryFormatHelp(entryMode, { escapeHtml });
+      helpEl.addEventListener("click", event => {
+        if (!event.target.closest("#insertEntryExampleBtn")) {
+          return;
+        }
+        const input = activeEntryInput();
+        input.value = entryMode === "sentence" ? sentenceEntryExample : manualEntryPlaceholders[entryMode];
+        input.focus();
+      });
+    }
+    document.querySelectorAll("[data-entry-mode]").forEach(tab => {
+      tab.addEventListener("click", () => setEntryMode(tab.dataset.entryMode));
+    });
+    ctx.byId("entryHelpToggle")?.addEventListener("click", event => {
+      const expanded = event.currentTarget.getAttribute("aria-expanded") !== "true";
+      event.currentTarget.setAttribute("aria-expanded", String(expanded));
+      ctx.byId("entryFormatHelp").hidden = !expanded;
+    });
+    ["dailyEntryInput", "manualEntryInput"].forEach(id => {
+      ctx.byId(id)?.addEventListener("keydown", event => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          if (entryMode === "sentence") {
+            addDailyEntryFromInput();
+          } else {
+            addManualEntryFromInput();
+          }
+        }
+      });
+    });
+  }
+
+  return {
+    getEntryMode: () => entryMode,
+    getAiSentenceAnalysisEnabled: () => aiSentenceAnalysisEnabled,
+    setAiSentenceAnalysisEnabled: enabled => { aiSentenceAnalysisEnabled = Boolean(enabled); },
+    updateDailyEntryPlaceholder,
+    updateDailyEntryMaxLength,
+    updateManualEntryPlaceholder,
+    activeEntryInput,
+    setEntryMode,
+    renderToday,
+    renderCalendar,
+    applyCalendarCollapsedState,
+    toggleCalendarCollapsed,
+    moveCalendarMonth,
+    renderLearnedSections,
+    addTask,
+    toggleTask,
+    addDailyEntryFromInput,
+    addManualEntryFromInput,
+    registerLearnedEntries,
+    registerEntries,
+    deleteDailyEntry,
+    bindEvents
+  };
+}
