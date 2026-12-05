@@ -21,9 +21,12 @@ function saveReviewHideMeaning(value, storage = globalThis.localStorage) {
   }
 }
 
+const REVIEW_MUTATION_PAGES = ["home", "words", "grammar", "expressions", "kanji", "sentences", "quiz", "review"];
+
 // Review queue controller: owns filter, hide-meaning preference, revealed row
 // ids, save lock and 5s undo toast for interval updates.
 export function createReviewController(ctx) {
+  const invalidate = pages => (ctx.invalidatePages ? ctx.invalidatePages(pages) : ctx.renderAll());
   let reviewKindFilter = "";
   let reviewHideMeaning = loadReviewHideMeaning();
   let reviewRevealedIds = new Set();
@@ -102,7 +105,7 @@ export function createReviewController(ctx) {
       ctx.setState(await ctx.store.completeReview([{ id, review }], ctx.getSelectedDate()));
       reviewRevealedIds.delete(id);
       showReviewToast({ id, title: item.title, review, snapshot });
-      ctx.renderAll();
+      invalidate(REVIEW_MUTATION_PAGES);
       if (fromKeyboard) {
         // The saved row just left the list: keep keyboard triage going on
         // whichever row took its place.
@@ -125,7 +128,7 @@ export function createReviewController(ctx) {
       reviewUndo = null;
       ctx.toast.hide("action");
       ctx.setState(await ctx.store.restoreItemReview(undo.id, undo.snapshot, ctx.getSelectedDate()));
-      ctx.renderAll();
+      invalidate(REVIEW_MUTATION_PAGES);
       focusReviewRow(undo.id);
     } finally {
       reviewSaving = false;

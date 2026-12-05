@@ -15,9 +15,24 @@ const AI_SENTENCE_ANALYSIS_PLACEHOLDER = "한국어 또는 일본어 문장을 �
 const AI_SENTENCE_ANALYSIS_MAX_LENGTH = core.AI_ANALYSIS_LIMITS.maxChars;
 const AI_SENTENCE_ANALYSIS_TOO_LONG_MESSAGE = "문장은 300자 이내로 입력해 주세요.";
 
+const DAILY_MUTATION_PAGES = [
+  "home",
+  "today",
+  "sentences",
+  "words",
+  "grammar",
+  "expressions",
+  "kanji",
+  "quiz",
+  "review",
+  "notes",
+  "stats"
+];
+
 // Controller for 오늘 공부 tab: study calendar, sentence/manual entry input,
 // AI sentence analysis, registration, daily tasks and entry deletion.
 export function createTodayController(ctx) {
+  const invalidate = pages => (ctx.invalidatePages ? ctx.invalidatePages(pages) : ctx.renderAll());
   let calendarCollapsed = false;
   let entryMode = "sentence";
   let aiSentenceAnalysisInProgress = false;
@@ -177,7 +192,7 @@ export function createTodayController(ctx) {
           done: false,
           studyDate: ctx.getSelectedDate()
         }));
-        ctx.renderAll();
+        invalidate(["home"]);
         ctx.toast.show(`'${title}' 할 일을 추가했습니다.`, { tone: "success" });
       }
     });
@@ -189,7 +204,7 @@ export function createTodayController(ctx) {
       return;
     }
     ctx.setState(await ctx.store.updateTaskDone(task.id, !task.done, ctx.getSelectedDate()));
-    ctx.renderAll();
+    invalidate(["home"]);
   }
 
   async function addDailyEntryFromInput() {
@@ -277,7 +292,7 @@ export function createTodayController(ctx) {
     if (!aiSentenceAnalysisEnabled) {
       setAiSentenceAnalysisStatus("");
     }
-    ctx.renderAll();
+    invalidate(DAILY_MUTATION_PAGES);
   }
 
   async function addManualEntryFromInput() {
@@ -294,7 +309,7 @@ export function createTodayController(ctx) {
       rawText
     }));
     input.value = "";
-    ctx.renderAll();
+    invalidate(DAILY_MUTATION_PAGES);
   }
 
   // A single row's 등록 button only speaks up when something went wrong; the
@@ -316,7 +331,7 @@ export function createTodayController(ctx) {
       const tone = errors.length ? "error" : registered.length || linked.length ? "success" : "info";
       ctx.toast.show(message, { tone });
     }
-    ctx.renderAll();
+    invalidate(DAILY_MUTATION_PAGES);
   }
 
   async function registerLearnedEntries() {
@@ -339,13 +354,13 @@ export function createTodayController(ctx) {
     }
     const selectedDate = ctx.getSelectedDate();
     ctx.setState(await ctx.store.deleteDailyEntry(id, selectedDate));
-    ctx.renderAll();
+    invalidate(DAILY_MUTATION_PAGES);
     ctx.showDeleteUndoToast({
       kind: "dailyEntry",
       label: entry.title,
       onUndo: async () => {
         ctx.setState(await ctx.store.restoreDailyEntry(id, ctx.getSelectedDate()));
-        ctx.renderAll();
+        invalidate(DAILY_MUTATION_PAGES);
       }
     });
   }

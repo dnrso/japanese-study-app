@@ -21,9 +21,12 @@ function loadNoteSort(storage = globalThis.localStorage) {
   }
 }
 
+const NOTE_MUTATION_PAGES = ["notes", "quiz"];
+
 // Notes tab controller: list/read/edit views, markdown preview, draft
 // persistence, card link editor, card preview popover and note CRUD/pin/copy.
 export function createNotesController(ctx) {
+  const invalidate = pages => (ctx.invalidatePages ? ctx.invalidatePages(pages) : ctx.renderAll());
   let notesView = "list"; // "list" | "read" | "edit"
   let activeNoteId = null;
   let noteEditorIsNew = false;
@@ -435,7 +438,7 @@ export function createNotesController(ctx) {
     setNoteEditorStatus("");
     noteEditorIsNew = false;
     notesView = "read";
-    ctx.renderAll();
+    invalidate(NOTE_MUTATION_PAGES);
     scrollNotesToTop();
   }
 
@@ -469,7 +472,7 @@ export function createNotesController(ctx) {
       return;
     }
     ctx.setState(await ctx.store.upsertNote({ id, pinned: !note.pinned }, ctx.getSelectedDate()));
-    ctx.renderAll();
+    invalidate(NOTE_MUTATION_PAGES);
   }
 
   // Saves a copy and leaves the user where they were: the copy shows up in the
@@ -485,7 +488,7 @@ export function createNotesController(ctx) {
       activeNoteId = null;
     }
     ctx.resetPageIndex("notes");
-    ctx.renderAll();
+    invalidate(NOTE_MUTATION_PAGES);
     scrollNotesToTop();
   }
 
@@ -501,7 +504,7 @@ export function createNotesController(ctx) {
       notesView = "list";
       activeNoteId = null;
     }
-    ctx.renderAll();
+    invalidate(NOTE_MUTATION_PAGES);
     ctx.showDeleteUndoToast({
       kind: "note",
       label: displayTitle,
@@ -511,7 +514,7 @@ export function createNotesController(ctx) {
           notesView = "read";
           activeNoteId = id;
         }
-        ctx.renderAll();
+        invalidate(NOTE_MUTATION_PAGES);
       }
     });
   }
@@ -601,6 +604,7 @@ export function createNotesController(ctx) {
     openNote,
     selectNoteForReturn,
     openNoteEditor,
+    cancelNoteEdit,
     setNoteEditorPane,
     toggleNotePinned,
     duplicateNote,

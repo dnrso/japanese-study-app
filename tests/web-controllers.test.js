@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBackupController } from "../apps/web/src/backupController.js";
 import { createItemDialogsController, sourceProgressInputValue } from "../apps/web/src/dialogs.js";
+import { createSettingsController } from "../apps/web/src/settingsController.js";
+import { wordsUsingKanji } from "../apps/web/src/studyCardsController.js";
+import { createTodayController } from "../apps/web/src/todayController.js";
+import { createReviewController } from "../apps/web/src/reviewController.js";
 
 describe("createBackupController", () => {
   it("does not reset data when confirmation is cancelled, and resets + notifies when confirmed", async () => {
@@ -90,5 +94,150 @@ describe("createItemDialogsController", () => {
     expect(store.restoreItem).toHaveBeenCalledWith("src-1", "2026-12-03");
     expect(state.items).toHaveLength(1);
     expect(renderAll).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses targeted invalidatePages for source deletion instead of dirtying unrelated tabs", async () => {
+    let state = { items: [{ id: "src-1", kind: "source", title: "NHK" }] };
+    const invalidatePages = vi.fn();
+    const renderAll = vi.fn();
+    const controller = createItemDialogsController({
+      byId: () => null,
+      store: { deleteItem: vi.fn(async () => ({ items: [] })) },
+      itemModal: { open: vi.fn() },
+      cardLabels: { grammar: "문법", expression: "표현", kanji: "한자" },
+      noteDialogKinds: ["grammar", "expression", "kanji"],
+      getState: () => state,
+      setState: next => { state = next; },
+      getSelectedDate: () => "2026-12-03",
+      wordsUsingKanji: () => [],
+      nextId: () => "id",
+      pageForKind: () => "sources",
+      openPage: vi.fn(),
+      renderAll,
+      invalidatePages,
+      showDeleteUndoToast: vi.fn()
+    });
+
+    await controller.deleteItem("src-1");
+    expect(invalidatePages).toHaveBeenCalledWith(["sources", "stats"]);
+    expect(renderAll).not.toHaveBeenCalled();
+  });
+});
+
+describe("createSettingsController", () => {
+  it("loads/persists preferences via storage and applies CSS quiz font size variable", () => {
+    const store = new Map([
+      ["nihongo-study.listPageSizes", JSON.stringify({ words: 50, sentences: 999 })],
+      ["nihongo-study.kanjiWordLimit", "all"],
+      ["nihongo-study.quizSettings", JSON.stringify({ questionFontSize: 40, reflectInReview: false, sessionSize: 20 })]
+    ]);
+    const storage = {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value)
+    };
+    const styleSet = vi.fn();
+    const fakeDocument = {
+      documentElement: { style: { setProperty: styleSet } },
+      querySelectorAll: () => []
+    };
+    const elements = new Map([
+      ["quizReflectInReviewCheckbox", { checked: true }],
+      ["kanjiWordLimit", { value: "" }],
+      ["listPageSize-words", { value: "" }],
+      ["listPageSize-sentences", { value: "" }]
+    ]);
+    const applyPagePatch = vi.fn();
+
+    const controller = createSettingsController({
+      storage,
+      document: fakeDocument,
+      byId: id => elements.get(id) || null,
+      applyPagePatch,
+      resetPageIndex: vi.fn(),
+      markDirtyAndFlushIfActive: vi.fn()
+    });
+
+    expect(controller.pageSizeFor("words")).toBe(50);
+    expect(controller.pageSizeFor("sentences")).toBe(10); // invalid 999 fell back to default
+    expect(controller.resolvedKanjiWordLimit()).toBe(Infinity);
+    expect(controller.getQuizQuestionFontSize()).toBe(40);
+    expect(controller.getQuizReflectInReview()).toBe(false);
+    expect(controller.getQuizSessionSize()).toBe(20);
+
+    controller.renderQuizSettings();
+    expect(styleSet).toHaveBeenCalledWith("--quiz-question-font-size", "40px");
+    expect(elements.get("quizReflectInReviewCheckbox").checked).toBe(false);
+
+    controller.renderListPageSizeSettings();
+    expect(elements.get("kanjiWordLimit").value).toBe("all");
+    expect(elements.get("listPageSize-words").value).toBe("50");
+    expect(elements.get("listPageSize-sentences").value).toBe("");
+  });
+});
+
+describe("targeted page invalidation and kanji helpers", () => {
+  it("matches words using a kanji via kanji field or title", () => {
+    const words = [
+      { id: "w1", title: "大雨", kanji: "大, 雨" },
+      { id: "w2", title: "雨天", kanji: "" },
+      { id: "w3", title: "天気", kanji: "天, 気" }
+    ];
+    expect(wordsUsingKanji({ title: "雨" }, words).map(w => w.id)).toEqual(["w1", "w2"]);
+    expect(wordsUsingKanji({ title: "" }, words)).toEqual([]);
+  });
+
+  it("invalidates only home on task toggle and only review-related pages on review completion", async () => {
+    const taskInvalidate = vi.fn();
+    const todayCtrl = createTodayController({
+      byId: () => null,
+      store: { updateTaskDone: vi.fn(async () => ({ tasks: [{ id: "t1", done: true }] })) },
+      sync: {},
+      toast: { show: vi.fn() },
+      taskModal: { open: vi.fn() },
+      getState: () => ({ tasks: [{ id: "t1", done: false }] }),
+      setState: vi.fn(),
+      getSelectedDate: () => "2026-12-04",
+      setSelectedDate: vi.fn(),
+      getCalendarMonth: () => "2026-12",
+      setCalendarMonth: vi.fn(),
+      getAccountSession: () => null,
+      dailyEntriesForSelectedDate: () => [],
+      dailyEntriesByKind: () => [],
+      linkedEntriesForSentence: () => [],
+      applyPagePatch: vi.fn(),
+      renderHelpers: () => ({}),
+      renderAll: vi.fn(),
+      invalidatePages: taskInvalidate,
+      refreshState: vi.fn(),
+      nextId: () => "task-1",
+      showDeleteUndoToast: vi.fn()
+    });
+    await todayCtrl.toggleTask("t1");
+    expect(taskInvalidate).toHaveBeenCalledWith(["home"]);
+
+    const reviewInvalidate = vi.fn();
+    const origDoc = globalThis.document;
+    globalThis.document = { querySelectorAll: () => [], querySelector: () => null };
+    try {
+      const reviewCtrl = createReviewController({
+        byId: () => null,
+        store: { completeReview: vi.fn(async () => ({ items: [] })) },
+        toast: { show: vi.fn(), hide: vi.fn() },
+        getState: () => ({ items: [{ id: "w1", kind: "word", title: "雨", review: "오늘" }] }),
+        setState: vi.fn(),
+        getSelectedDate: () => "2026-12-04",
+        getSearchTerm: () => "",
+        applyPagePatch: vi.fn(),
+        renderHelpers: () => ({}),
+        renderAll: vi.fn(),
+        invalidatePages: reviewInvalidate
+      });
+      await reviewCtrl.saveReviewInterval("w1", "일주일");
+      expect(reviewInvalidate).toHaveBeenCalledWith(expect.arrayContaining(["home", "words", "review"]));
+      expect(reviewInvalidate.mock.calls[0][0]).not.toContain("notes");
+      expect(reviewInvalidate.mock.calls[0][0]).not.toContain("settings");
+    } finally {
+      globalThis.document = origDoc;
+    }
   });
 });

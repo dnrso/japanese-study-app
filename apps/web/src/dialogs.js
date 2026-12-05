@@ -13,9 +13,21 @@ export function sourceProgressInputValue(item) {
   return progress > 0 ? String(progress) : "";
 }
 
+function affectedPagesForKind(kind) {
+  if (kind === "source") {
+    return ["sources", "stats"];
+  }
+  if (kind === "word") {
+    return ["home", "words", "kanji", "sentences", "quiz", "review", "notes", "stats"];
+  }
+  const ownPage = kind === "expression" ? "expressions" : kind;
+  return ["home", ownPage, "sentences", "quiz", "review", "notes", "stats"];
+}
+
 // Controller for wordDialog, noteDialog (문법/표현/한자), itemModal (자료/일반
 // 항목) and item deletion with Undo toast.
 export function createItemDialogsController(ctx) {
+  const invalidate = pages => (ctx.invalidatePages ? ctx.invalidatePages(pages) : ctx.renderAll());
   let wordDialogItemId = "";
   let noteDialogItemId = "";
   let noteDialogKind = "grammar";
@@ -57,7 +69,7 @@ export function createItemDialogsController(ctx) {
           studyDate: ctx.getSelectedDate()
         }));
     ctx.byId("wordDialog").close();
-    ctx.renderAll();
+    invalidate(affectedPagesForKind("word"));
     if (!existing) {
       ctx.openPage("words");
     }
@@ -117,7 +129,7 @@ export function createItemDialogsController(ctx) {
           studyDate: ctx.getSelectedDate()
         }));
     ctx.byId("noteDialog").close();
-    ctx.renderAll();
+    invalidate(affectedPagesForKind(noteDialogKind));
     if (!existing) {
       ctx.openPage(ctx.pageForKind(noteDialogKind));
     }
@@ -128,14 +140,15 @@ export function createItemDialogsController(ctx) {
     if (!item) {
       return false;
     }
+    const affected = affectedPagesForKind(item.kind);
     ctx.setState(await ctx.store.deleteItem(id, ctx.getSelectedDate()));
-    ctx.renderAll();
+    invalidate(affected);
     ctx.showDeleteUndoToast({
       kind: "item",
       label: item.title,
       onUndo: async () => {
         ctx.setState(await ctx.store.restoreItem(id, ctx.getSelectedDate()));
-        ctx.renderAll();
+        invalidate(affected);
       }
     });
     return true;
@@ -170,7 +183,7 @@ export function createItemDialogsController(ctx) {
           kanji: kind === "source" ? fields.kanji : "",
           studyDate: ctx.getSelectedDate()
         }));
-        ctx.renderAll();
+        invalidate(affectedPagesForKind(kind));
         ctx.openPage(ctx.pageForKind(kind));
       }
     });
@@ -205,7 +218,7 @@ export function createItemDialogsController(ctx) {
           payload.kanji = fields.kanji;
         }
         ctx.setState(await ctx.store.upsertItem(payload));
-        ctx.renderAll();
+        invalidate(affectedPagesForKind(item.kind));
       },
       onDelete: target => deleteItem(target.id)
     });
