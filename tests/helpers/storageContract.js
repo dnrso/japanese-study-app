@@ -81,7 +81,7 @@ const storageContract = [
     name: "restoreItemReview",
     params: ["id", "snapshot", "studyDate"],
     returns: "state",
-    note: "undo for completeReview: snapshot is { review, reviewDueDate, lastReviewedAt }."
+    note: "undo for completeReview: snapshot is { review, reviewDueDate, reviewStep, lastReviewedAt }."
   },
   { name: "submitWordQuizAnswer", params: ["payload"], returns: "stateResult" },
   {

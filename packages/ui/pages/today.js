@@ -50,7 +50,7 @@ export function sentenceEntryPanel() {
 export function entryFormatHelp(mode, { escapeHtml }) {
   const rules = mode === "sentence"
     ? [
-        "<code># 문장</code> 첫 줄에 일본어 문장",
+        "첫 줄에 일본어 원문 (<code># 문장</code>, <code>#문장</code>, <code>문장</code> 모두 가능)",
         "<code>읽기 …</code> / <code>해석 …</code> 줄로 읽기와 뜻",
         "<code>단어장</code> 다음 줄부터 <code>`단어` (읽기) 뜻 | 한자=… | 품사=… | 문자=…</code>",
         "<code>한자=雨(비 우)</code>처럼 괄호 안에 한자의 뜻·음을 쓰면 한자 노트에 함께 등록",

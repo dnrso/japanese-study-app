@@ -8,6 +8,7 @@ import {
   normalizeDeletedAt,
   normalizeOptionalDate,
   normalizeReview,
+  normalizeReviewStep,
   normalizeReviewCompletionTargets,
   missingDailyEntryMessage,
   parseDailyEntry as parseCanonicalDailyEntry,
@@ -67,6 +68,22 @@ export function createIdbStorage(options = {}) {
   const seedState = typeof options.seedState === "function" ? options.seedState : null;
   const sampleState = seedState || createSampleState;
   let dbPromise = null;
+  // promoteDueReviews() scans the entire items store. Track whether a due item
+  // could have appeared since the last pass (boot, day rollover, import/sync,
+  // or a write with reviewDueDate <= today) so routine writes skip the extra
+  // full-store read.
+  let lastPromotedDate = "";
+  let duePromotionDirty = true;
+
+  function markDuePromotionDirty() {
+    duePromotionDirty = true;
+  }
+
+  function markDuePromotionDirtyIfDue(item) {
+    if (item && item.kind !== "source" && item.reviewDueDate && item.reviewDueDate <= todayKey()) {
+      duePromotionDirty = true;
+    }
+  }
 
   async function initDatabase() {
     const db = await getDb();
@@ -78,7 +95,12 @@ export function createIdbStorage(options = {}) {
   }
 
   async function getState(studyDate = todayKey()) {
-    await promoteDueReviews();
+    const today = todayKey();
+    if (duePromotionDirty || lastPromotedDate !== today) {
+      await promoteDueReviews(today);
+      lastPromotedDate = today;
+      duePromotionDirty = false;
+    }
     const selectedDate = normalizeDate(studyDate);
     const [studyDays, allDailyEntries, tasks, items, links, notes] = await Promise.all([
       getAllActive("studyDays"),
@@ -89,22 +111,29 @@ export function createIdbStorage(options = {}) {
       getAllActive("notes")
     ]);
 
-    const allDailyEntriesWithLinks = allDailyEntries
-      .sort(sortNewest)
-      .map(entry => ({ ...entry, sourceSentences: sourceSentencesForEntry(entry, allDailyEntries, links) }));
+    const sortedEntries = allDailyEntries.sort(sortNewest);
+    const indexes = buildDailyEntryIndexes(sortedEntries, links);
+    const sourceSentencesByEntryId = new Map();
+    const allDailyEntriesWithLinks = sortedEntries.map(entry => {
+      const sourceSentences = sourceSentencesForEntryIndexed(entry, indexes);
+      sourceSentencesByEntryId.set(entry.id, sourceSentences);
+      return { ...entry, sourceSentences };
+    });
 
     const dailyEntries = allDailyEntriesWithLinks
-      .filter(entry => entry.studyDate === selectedDate)
-      .sort(sortNewest);
+      .filter(entry => entry.studyDate === selectedDate);
 
     const itemsWithLinks = items
       .sort(sortNewest)
-      .map(item => ({ ...item, sourceSentences: sourceSentencesForItem(item, allDailyEntries, links) }));
+      .map(item => ({
+        ...item,
+        sourceSentences: sourceSentencesForItemIndexed(item, indexes, sourceSentencesByEntryId)
+      }));
 
     const studyDaysWithCounts = studyDays
       .map(day => ({
         ...day,
-        entryCount: allDailyEntries.filter(entry => entry.studyDate === day.studyDate).length
+        entryCount: indexes.entryCountByDate.get(day.studyDate) || 0
       }))
       .sort((left, right) => right.studyDate.localeCompare(left.studyDate));
 
@@ -261,12 +290,13 @@ export function createIdbStorage(options = {}) {
     // derives the same 한자 twice (two words sharing a character, or a word
     // whose 한자 is also being registered) would insert it twice.
     const existingKeys = new Set(items.map(item => `${item.kind}::${item.title}`));
+    const entryIndexes = buildDailyEntryIndexes(entries, links);
 
     for (const id of ids) {
       // Matched against the in-memory snapshot rather than a store.get(id):
       // a non-string id (a dropped/garbled IPC argument) is not a valid IDB
       // key and would throw DataError instead of reporting anything.
-      const entry = entries.find(candidate => candidate.id === id);
+      const entry = typeof id === "string" ? entryIndexes.entriesById.get(id) : undefined;
       if (!entry) {
         // An unknown id is an error, not a duplicate.
         errors.push(missingDailyEntryMessage);
@@ -276,7 +306,7 @@ export function createIdbStorage(options = {}) {
       const pending = [];
       const claimedKeys = [];
       let duplicateCount = 0;
-      itemsFromDailyEntry(entry, parentSentenceTitle(entry, entries, links)).forEach(candidate => {
+      itemsFromDailyEntry(entry, parentSentenceTitleIndexed(entry, entryIndexes)).forEach(candidate => {
         if (!candidate.title) {
           return;
         }
@@ -335,12 +365,23 @@ export function createIdbStorage(options = {}) {
 
   async function upsertItem(item = {}) {
     const existing = item.id ? await getValue("items", item.id) : null;
-    const payload = normalizeItem({
+    const merged = {
       ...existing,
       ...item,
       id: item.id || createId()
-    });
+    };
+    // An explicit review change away from a scheduled interval (e.g. resetting
+    // to "오늘" or "대기") clears any carried reviewStep unless the caller also
+    // supplied reviewStep. Unrelated partial edits keep existing.reviewStep.
+    if (existing && item.review !== undefined && item.reviewStep === undefined) {
+      const nextReview = normalizeReview(item.review);
+      if (nextReview !== existing.review && !reviewIntervals[nextReview]) {
+        merged.reviewStep = "";
+      }
+    }
+    const payload = normalizeItem(merged);
     await putValue("items", payload);
+    markDuePromotionDirtyIfDue(payload);
     return getState(item.studyDate);
   }
 
@@ -363,6 +404,7 @@ export function createIdbStorage(options = {}) {
   }
 
   function restoreItem(id, studyDate = todayKey()) {
+    markDuePromotionDirty();
     return restoreRecord("items", id, studyDate);
   }
 
@@ -417,6 +459,9 @@ export function createIdbStorage(options = {}) {
         // date yields an already-past due date that promoteDueReviews
         // immediately flips back to "오늘").
         reviewDueDate: reviewDueDateFor(nextReview),
+        // Manual reset or quiz miss ("오늘"/"대기") resets the carried SRS step;
+        // picking a scheduled interval stamps that interval as the active step.
+        reviewStep: reviewIntervals[nextReview] ? nextReview : "",
         updatedAt: now()
       });
     }
@@ -440,6 +485,7 @@ export function createIdbStorage(options = {}) {
             review: target.review,
             // Scheduled from today, not the browsed studyDate (see updateItemReview).
             reviewDueDate: reviewDueDateFor(target.review),
+            reviewStep: target.review,
             lastReviewedAt: reviewedAt,
             updatedAt: reviewedAt
           });
@@ -450,20 +496,27 @@ export function createIdbStorage(options = {}) {
   }
 
   // Undo for completeReview/updateItemReview: puts back exactly the review
-  // fields a completion writes (review, reviewDueDate, lastReviewedAt) on top of
-  // the CURRENT record, so unrelated edits made in between are kept. updatedAt
-  // is bumped rather than restored so the undo still wins a last-write-wins sync
-  // merge against the completion it reverts.
+  // fields a completion writes (review, reviewDueDate, reviewStep,
+  // lastReviewedAt) on top of the CURRENT record, so unrelated edits made in
+  // between are kept. updatedAt is bumped rather than restored so the undo
+  // still wins a last-write-wins sync merge against the completion it reverts.
   async function restoreItemReview(id, snapshot = {}, studyDate = todayKey()) {
     const item = await getValue("items", id);
     if (item && !item.deletedAt && item.kind !== "source" && snapshot && typeof snapshot === "object") {
-      await putValue("items", {
+      const restoredReview = normalizeReview(snapshot.review || "대기");
+      const restoredStep = snapshot.reviewStep !== undefined
+        ? (reviewIntervals[restoredReview] ? restoredReview : restoredReview === "오늘" ? normalizeReviewStep(snapshot.reviewStep) : "")
+        : (reviewIntervals[restoredReview] ? restoredReview : "");
+      const restoredPayload = {
         ...item,
-        review: normalizeReview(snapshot.review || "대기"),
+        review: restoredReview,
         reviewDueDate: normalizeOptionalDate(snapshot.reviewDueDate),
+        reviewStep: restoredStep,
         lastReviewedAt: text(snapshot.lastReviewedAt),
         updatedAt: now()
-      });
+      };
+      await putValue("items", restoredPayload);
+      markDuePromotionDirtyIfDue(restoredPayload);
     }
     return getState(studyDate);
   }
@@ -495,6 +548,7 @@ export function createIdbStorage(options = {}) {
       nextItem.review = nextReview;
       // Scheduled from today, not the browsed payload.studyDate (see updateItemReview).
       nextItem.reviewDueDate = reviewDueDateFor(nextReview);
+      nextItem.reviewStep = reviewIntervals[nextReview] ? nextReview : "";
       nextItem.lastReviewedAt = nextItem.updatedAt;
       reviewUpdated = true;
     }
@@ -538,6 +592,7 @@ export function createIdbStorage(options = {}) {
       stores.forEach(name => transaction.objectStore(name).clear());
       transaction.objectStore("meta").put({ key: "initialized", value: true });
     });
+    markDuePromotionDirty();
     return getState();
   }
 
@@ -576,7 +631,11 @@ export function createIdbStorage(options = {}) {
 
     await runTransaction(["items"], "readwrite", transaction => {
       const itemStore = transaction.objectStore("items");
-      rows.forEach(row => itemStore.put(normalizeItem({ ...row, id: row.id || createId() })));
+      rows.forEach(row => {
+        const normalized = normalizeItem({ ...row, id: row.id || createId() });
+        markDuePromotionDirtyIfDue(normalized);
+        itemStore.put(normalized);
+      });
     });
     return getState(studyDate);
   }
@@ -656,12 +715,14 @@ export function createIdbStorage(options = {}) {
       });
     });
 
+    markDuePromotionDirty();
     return { state: await getState(normalizeDate(data.selectedDate)), data };
   }
 
   async function seedDatabase(seed) {
     const normalized = normalizeSeedState(seed);
     await runTransaction(stores, "readwrite", transaction => writeNormalizedSeed(transaction, normalized));
+    markDuePromotionDirty();
   }
 
   // Closes the IDBDatabase (so deleteDatabase / tab teardown is not blocked) and
@@ -669,6 +730,8 @@ export function createIdbStorage(options = {}) {
   async function close() {
     const pending = dbPromise;
     dbPromise = null;
+    lastPromotedDate = "";
+    duePromotionDirty = true;
     if (pending) {
       try {
         (await pending).close();
@@ -721,8 +784,7 @@ export function createIdbStorage(options = {}) {
     });
   }
 
-  async function promoteDueReviews() {
-    const today = todayKey();
+  async function promoteDueReviews(today = todayKey()) {
     const dueItems = (await getAllActive("items")).filter(item =>
       item.reviewDueDate && item.reviewDueDate <= today && item.kind !== "source"
     );
@@ -732,10 +794,16 @@ export function createIdbStorage(options = {}) {
     await runTransaction(["items"], "readwrite", transaction => {
       const store = transaction.objectStore("items");
       dueItems.forEach(item => {
+        // Remember which scheduled interval brought this item due so a correct
+        // quiz answer climbs to the next rung instead of restarting at "내일".
+        const previousStep = reviewIntervals[item.review]
+          ? item.review
+          : normalizeReviewStep(item.reviewStep);
         store.put({
           ...item,
           review: "오늘",
           reviewDueDate: "",
+          reviewStep: previousStep,
           updatedAt: now()
         });
       });
@@ -1156,6 +1224,13 @@ function normalizeTask(task = {}) {
 function normalizeItem(item = {}) {
   const kind = text(item.kind || "word");
   const review = kind === "source" ? "" : normalizeReview(item.review || "대기");
+  const reviewStep = kind === "source"
+    ? ""
+    : reviewIntervals[review]
+      ? review
+      : review === "오늘"
+        ? normalizeReviewStep(item.reviewStep)
+        : "";
   return {
     id: text(item.id || createId()),
     kind,
@@ -1167,6 +1242,7 @@ function normalizeItem(item = {}) {
     script: text(item.script),
     review,
     reviewDueDate: item.reviewDueDate === undefined ? reviewDueDateFor(review) : normalizeOptionalDate(item.reviewDueDate),
+    reviewStep,
     kanji: text(item.kanji),
     source: text(item.source),
     note: text(item.note),
@@ -1269,36 +1345,76 @@ function parseDailyEntry(kind, rawText) {
 //
 // Known limitation, deliberate for now: this copies the title, so renaming a
 // sentence orphans the items registered from it.
-function parentSentenceTitle(entry, allEntries, links) {
+// One-pass O(E + L) index over active dailyEntries and dailyEntryLinks so
+// getState() and registerDailyEntries() resolve source sentences, parent titles
+// and per-day counts in O(1) lookups instead of nested O(I * E * L) scans.
+function buildDailyEntryIndexes(allEntries, links) {
+  const entriesById = new Map();
+  const entriesByKindTitle = new Map();
+  const entryCountByDate = new Map();
+  allEntries.forEach(entry => {
+    entriesById.set(entry.id, entry);
+    const kindTitleKey = `${entry.kind}\0${entry.title}`;
+    let matches = entriesByKindTitle.get(kindTitleKey);
+    if (!matches) {
+      matches = [];
+      entriesByKindTitle.set(kindTitleKey, matches);
+    }
+    matches.push(entry);
+    entryCountByDate.set(entry.studyDate, (entryCountByDate.get(entry.studyDate) || 0) + 1);
+  });
+
+  const linksByEntryId = new Map();
+  links.forEach(link => {
+    let list = linksByEntryId.get(link.entryId);
+    if (!list) {
+      list = [];
+      linksByEntryId.set(link.entryId, list);
+    }
+    list.push(link);
+  });
+
+  return { entriesById, entriesByKindTitle, entryCountByDate, linksByEntryId };
+}
+
+function parentSentenceTitleIndexed(entry, indexes) {
   if (entry.parentTitle) {
     return text(entry.parentTitle);
   }
   if (entry.parentId) {
-    const parent = allEntries.find(candidate => candidate.id === entry.parentId);
+    const parent = indexes.entriesById.get(entry.parentId);
     if (parent?.title) {
       return text(parent.title);
     }
   }
-  const [first] = sourceSentencesForEntry(entry, allEntries, links);
+  const [first] = sourceSentencesForEntryIndexed(entry, indexes);
   return text(first?.title);
 }
 
-function sourceSentencesForEntry(entry, allEntries, links) {
-  const sourceSentences = links
-    .filter(link => link.entryId === entry.id)
-    .map(link => allEntries.find(candidate => candidate.id === link.sentenceId))
-    .filter(Boolean)
-    .map(sentence => ({ id: sentence.id, title: sentence.title, studyDate: sentence.studyDate }));
+function sourceSentencesForEntryIndexed(entry, indexes) {
+  const entryLinks = indexes.linksByEntryId.get(entry.id);
+  const sourceSentences = entryLinks
+    ? entryLinks
+      .map(link => indexes.entriesById.get(link.sentenceId))
+      .filter(Boolean)
+      .map(sentence => ({ id: sentence.id, title: sentence.title, studyDate: sentence.studyDate }))
+    : [];
   if (!sourceSentences.length && entry.parentId) {
-    const parent = allEntries.find(candidate => candidate.id === entry.parentId);
+    const parent = indexes.entriesById.get(entry.parentId);
     return parent ? [{ id: parent.id, title: parent.title, studyDate: parent.studyDate }] : [];
   }
   return uniqueSourceSentences(sourceSentences);
 }
 
-function sourceSentencesForItem(item, allEntries, links) {
-  const dailyMatches = allEntries.filter(entry => entry.kind === item.kind && entry.title === item.title);
-  return uniqueSourceSentences(dailyMatches.flatMap(entry => sourceSentencesForEntry(entry, allEntries, links)));
+function sourceSentencesForItemIndexed(item, indexes, sourceSentencesByEntryId) {
+  const dailyMatches = indexes.entriesByKindTitle.get(`${item.kind}\0${item.title}`);
+  if (!dailyMatches?.length) {
+    return [];
+  }
+  if (dailyMatches.length === 1) {
+    return sourceSentencesByEntryId.get(dailyMatches[0].id) || [];
+  }
+  return uniqueSourceSentences(dailyMatches.flatMap(entry => sourceSentencesByEntryId.get(entry.id) || []));
 }
 
 function uniqueSourceSentences(sourceSentences) {

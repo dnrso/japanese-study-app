@@ -21,11 +21,28 @@ export function itemToRawText(item) {
 }
 
 
+function sentenceTitleFromFirstLine(original) {
+  const firstLine = text(original)
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(Boolean) || "";
+  if (!firstLine) {
+    return "";
+  }
+  return firstLine.replace(/^#{1,6}\s*/, "").trim();
+}
+
 export function parseDailyEntry(kind, rawText) {
   const normalizedKind = normalizeDailyKind(kind);
   const original = text(rawText).trim();
   const raw = backtickQuotedTerms(original);
-  const title = firstMatch(raw, /^#{1,6}\s*(.+)$/m) || firstMatch(raw, /`([^`]+)`/) || raw.split(/\r?\n/)[0] || "";
+  // Sentence entries accept "# [일본어]", "#[일본어]", and plain "[일본어]" on
+  // the first line. Reading from the first line directly ensures a plain
+  // sentence with a 단어장 section never has its title stolen by the first
+  // backticked word below.
+  const title = normalizedKind === "sentence"
+    ? sentenceTitleFromFirstLine(original)
+    : firstMatch(raw, /^#{1,6}\s*(.+)$/m) || firstMatch(raw, /`([^`]+)`/) || raw.split(/\r?\n/)[0] || "";
   const reading = firstMatch(raw, /^읽기\s+(.+)$/m) || firstMatch(raw, /\*\*읽기\*\*\s*:\s*(.+)/) || firstMatch(raw, /`[^`]+`\s*\(([^)]+)\)/) || "";
   const meaning = firstMatch(raw, /^해석\s+(.+)$/m) || firstMatch(raw, /\*\*해석\*\*\s*:\s*(.+)/) || inlineMeaning(raw) || "";
 

@@ -19,7 +19,7 @@ const missingReading = `# 私なんか気に障ることしたかな…
 const missingMeaning = `# 私なんか気に障ることしたかな…
 읽기 わたし なんか きに さわる こと したかな…`;
 
-const noHeading = `私なんか気に障ることしたかな…
+const plainFirstLine = `私なんか気に障ることしたかな…
 읽기 わたし なんか きに さわる こと したかな…
 해석 나 같은 게 기분 상할 만한 일을 한 걸까…`;
 
@@ -27,9 +27,23 @@ const headingWithoutSpace = `#私なんか
 읽기 わたし
 해석 나`;
 
+const missingHeading = `읽기 わたし
+해석 나`;
+
+const bareHashHeading = `#
+읽기 わたし
+해석 나`;
+
+const preambleBeforeBlock = `네, 분석해 드리겠습니다.
+# 私なんか
+읽기 わたし
+해석 나`;
+
 describe("hasValidSentenceBlockStructure", () => {
-  it("(a) accepts a valid sentence block", () => {
+  it("(a) accepts valid sentence blocks in '# [일본어]', '#[일본어]', and '[일본어]' formats", () => {
     expect(hasValidSentenceBlockStructure(validBlock)).toBe(true);
+    expect(hasValidSentenceBlockStructure(headingWithoutSpace)).toBe(true);
+    expect(hasValidSentenceBlockStructure(plainFirstLine)).toBe(true);
   });
 
   it("(b) rejects a conversational reply (bug report case)", () => {
@@ -48,18 +62,18 @@ describe("hasValidSentenceBlockStructure", () => {
     expect(hasValidSentenceBlockStructure(missingMeaning)).toBe(false);
   });
 
-  it("rejects text without a leading '# ' heading", () => {
-    expect(hasValidSentenceBlockStructure(noHeading)).toBe(false);
-  });
-
-  it("rejects a malformed heading ('#' without a following space)", () => {
-    expect(hasValidSentenceBlockStructure(headingWithoutSpace)).toBe(false);
+  it("rejects a block missing the first-line original sentence or with an empty '#' or preamble", () => {
+    expect(hasValidSentenceBlockStructure(missingHeading)).toBe(false);
+    expect(hasValidSentenceBlockStructure(bareHashHeading)).toBe(false);
+    expect(hasValidSentenceBlockStructure(preambleBeforeBlock)).toBe(false);
   });
 });
 
 describe("diagnoseSentenceBlockStructure", () => {
-  it("is valid with nothing missing for a well-formed block", () => {
+  it("is valid with nothing missing for '# [일본어]', '#[일본어]', and '[일본어]' blocks", () => {
     expect(diagnoseSentenceBlockStructure(validBlock)).toEqual({ valid: true, missing: [] });
+    expect(diagnoseSentenceBlockStructure(headingWithoutSpace)).toEqual({ valid: true, missing: [] });
+    expect(diagnoseSentenceBlockStructure(plainFirstLine)).toEqual({ valid: true, missing: [] });
   });
 
   it("reports only 읽기 missing when just the reading line is absent", () => {
@@ -76,36 +90,48 @@ describe("diagnoseSentenceBlockStructure", () => {
     });
   });
 
-  it("reports only the heading missing when 읽기/해석 are both present but there's no '# ' line", () => {
-    expect(diagnoseSentenceBlockStructure(noHeading)).toEqual({
+  it("reports only 원문 missing when 읽기/해석 are present without a valid first-line sentence", () => {
+    expect(diagnoseSentenceBlockStructure(missingHeading)).toEqual({
       valid: false,
-      missing: ["원문(#으로 시작)"]
+      missing: ["원문"]
     });
-  });
-
-  it("reports the heading missing for a malformed '#' heading (no following space)", () => {
-    expect(diagnoseSentenceBlockStructure(headingWithoutSpace)).toEqual({
+    expect(diagnoseSentenceBlockStructure(bareHashHeading)).toEqual({
       valid: false,
-      missing: ["원문(#으로 시작)"]
+      missing: ["원문"]
+    });
+    expect(diagnoseSentenceBlockStructure(preambleBeforeBlock)).toEqual({
+      valid: false,
+      missing: ["원문"]
     });
   });
 
   it("reports all three parts missing for an empty string", () => {
     expect(diagnoseSentenceBlockStructure("")).toEqual({
       valid: false,
-      missing: ["원문(#으로 시작)", "읽기", "해석"]
+      missing: ["원문", "읽기", "해석"]
     });
   });
 
   it("reports all three parts missing for a conversational (non-block) reply", () => {
     expect(diagnoseSentenceBlockStructure(conversationalReply)).toEqual({
       valid: false,
-      missing: ["원문(#으로 시작)", "읽기", "해석"]
+      missing: ["원문", "읽기", "해석"]
     });
   });
 
   it("stays consistent with hasValidSentenceBlockStructure (implemented in terms of this diagnostic)", () => {
-    [validBlock, conversationalReply, "", missingReading, missingMeaning, noHeading, headingWithoutSpace].forEach(sample => {
+    [
+      validBlock,
+      plainFirstLine,
+      headingWithoutSpace,
+      conversationalReply,
+      "",
+      missingReading,
+      missingMeaning,
+      missingHeading,
+      bareHashHeading,
+      preambleBeforeBlock
+    ].forEach(sample => {
       expect(hasValidSentenceBlockStructure(sample)).toBe(diagnoseSentenceBlockStructure(sample).valid);
     });
   });

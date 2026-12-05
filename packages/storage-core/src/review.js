@@ -22,6 +22,14 @@ export function normalizeReview(value) {
   return reviewStates.includes(review) ? review : "대기";
 }
 
+// Scheduled interval step carried across promoteDueReviews() ("오늘" promotion)
+// so quiz auto-advance knows which rung of the SRS ladder the item came from.
+// Only scheduled interval keys ("내일".."한달") are valid; everything else is "".
+export function normalizeReviewStep(value) {
+  const step = text(value);
+  return Object.prototype.hasOwnProperty.call(reviewIntervals, step) ? step : "";
+}
+
 function normalizeCompletionReview(value) {
   const review = normalizeReview(value);
   if (review === "오늘") {
