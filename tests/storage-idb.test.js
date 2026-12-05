@@ -258,4 +258,75 @@ describe("storage-idb (fake-indexeddb)", () => {
     expect(retry.result.errors).toEqual([]);
     expect(retry.result.registered).toEqual(expect.arrayContaining(["단어: 単語", "한자: 単"]));
   });
+
+  it("indexes source sentences and per-day counts in linear time and skips redundant due-review scans", async () => {
+    const storage = createIdbStorage({ dbName });
+    await storage.initDatabase();
+
+    // Seed a sizable snapshot (400 sentences + 400 linked word entries + 400 items)
+    // and verify indexed sourceSentences & entryCount parity.
+    const dailyEntries = [];
+    const dailyEntryLinks = [];
+    const items = [];
+    const studyDays = [];
+    for (let i = 0; i < 400; i += 1) {
+      const date = `2026-06-${String((i % 28) + 1).padStart(2, "0")}`;
+      const sentenceId = `s-${i}`;
+      const wordId = `w-entry-${i}`;
+      const wordTitle = `単語${i % 200}`;
+      dailyEntries.push({
+        id: sentenceId,
+        studyDate: date,
+        kind: "sentence",
+        title: `例文${i}`,
+        reading: "",
+        meaning: `예문 ${i}`
+      });
+      dailyEntries.push({
+        id: wordId,
+        studyDate: date,
+        parentId: sentenceId,
+        kind: "word",
+        title: wordTitle,
+        reading: "",
+        meaning: `뜻 ${i}`
+      });
+      dailyEntryLinks.push({ id: `${wordId}::${sentenceId}`, entryId: wordId, sentenceId });
+      if (i < 200) {
+        items.push({ id: `item-${i}`, kind: "word", title: wordTitle, meaning: `뜻 ${i}`, review: "일주일", reviewDueDate: "2099-01-01" });
+      }
+      if (i < 28) {
+        studyDays.push({ studyDate: date, minutes: 10 });
+      }
+    }
+
+    const state = await storage.importFullBackup({
+      data: { selectedDate: "2026-06-01", studyDays, dailyEntries, dailyEntryLinks, tasks: [], items, notes: [] }
+    });
+
+    // Each shared word title appeared in two sentences; both source sentences resolve.
+    const sharedWord = state.items.find(item => item.title === "単語0");
+    expect(sharedWord.sourceSentences.map(s => s.title).sort()).toEqual(["例文0", "例文200"]);
+
+    // Day counts reflect active entries for that studyDate.
+    const day1 = state.studyDays.find(day => day.studyDate === "2026-06-01");
+    expect(day1.entryCount).toBe(dailyEntries.filter(entry => entry.studyDate === "2026-06-01").length);
+
+    // Subsequent routine write (toggling/adding a task) does not re-scan items for promoteDueReviews.
+    const realGetAll = IDBObjectStore.prototype.getAll;
+    let itemGetAllCount = 0;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (this.name === "items") {
+        itemGetAllCount += 1;
+      }
+      return realGetAll.apply(this, args);
+    };
+    try {
+      await storage.addTask({ title: "확인", studyDate: "2026-06-01" });
+    } finally {
+      IDBObjectStore.prototype.getAll = realGetAll;
+    }
+    // Exactly 1 read (getState's getAllActive("items")), not 2 (no redundant promoteDueReviews scan).
+    expect(itemGetAllCount).toBe(1);
+  });
 });

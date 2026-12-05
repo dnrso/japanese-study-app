@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSupabaseSync,
+  defaultWebRedirectTo,
   getSupabaseClient,
   hasAuthCallbackInUrl,
   hasStoredSupabaseSession,
@@ -134,5 +135,46 @@ describe("createSupabaseSync deferred SDK loading", () => {
 
     expect(getClient).toHaveBeenCalledTimes(1);
     expect(client.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults OAuth redirectTo to origin + pathname for subpath deployments (e.g. GitHub Pages)", async () => {
+    expect(defaultWebRedirectTo({ origin: "https://dnrso.github.io", pathname: "/japanese-study-app/", search: "?code=old", hash: "#home" }))
+      .toBe("https://dnrso.github.io/japanese-study-app/");
+    expect(defaultWebRedirectTo({ origin: "https://example.com", pathname: "/" })).toBe("https://example.com/");
+    expect(defaultWebRedirectTo(undefined)).toBe("");
+
+    const client = fakeSupabaseClient();
+    const sync = createSupabaseSync({
+      storage: {},
+      mergeSnapshots: () => ({}),
+      getClient: async () => client,
+      isEnabled: true,
+      shouldEagerLoadAuth: () => false
+    });
+    const prevWindow = globalThis.window;
+    globalThis.window = {
+      location: {
+        origin: "https://dnrso.github.io",
+        pathname: "/japanese-study-app/",
+        search: "?stale=1",
+        hash: "#settings"
+      }
+    };
+    try {
+      await sync.signInWithGoogle();
+      expect(client.auth.signInWithOAuth).toHaveBeenCalledWith({
+        provider: "google",
+        options: {
+          redirectTo: "https://dnrso.github.io/japanese-study-app/",
+          skipBrowserRedirect: false
+        }
+      });
+    } finally {
+      if (prevWindow === undefined) {
+        delete globalThis.window;
+      } else {
+        globalThis.window = prevWindow;
+      }
+    }
   });
 });

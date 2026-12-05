@@ -1,9 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
-import { corsHeaders } from "../_shared/cors.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
 import {
   aiSentenceAnalysisMessages,
   analyzeJapaneseSentenceForStudy,
   defaultGeminiModel,
+  maxSentenceLength,
+  normalizeJapaneseSentenceInput,
 } from "../_shared/ai.js";
 
 // Rate limit constants: 1 request/minute and 100 requests/day per user.
@@ -32,10 +34,14 @@ type UsageDecision = {
   request_count: number;
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  cors: Record<string, string> = getCorsHeaders(),
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...cors, "Content-Type": "application/json" },
   });
 }
 
@@ -47,11 +53,14 @@ function todayUtcDateString(): string {
 }
 
 Deno.serve(async (req) => {
+  const cors = getCorsHeaders(req);
+  const respond = (body: unknown, status = 200) => jsonResponse(body, status, cors);
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { headers: cors });
   }
   if (req.method !== "POST") {
-    return jsonResponse({ ok: false, message: "POST 요청만 지원합니다." }, 405);
+    return respond({ ok: false, message: "POST 요청만 지원합니다." }, 405);
   }
 
   // Require an authenticated Supabase user (login-gated).
@@ -63,27 +72,28 @@ Deno.serve(async (req) => {
   );
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {
-    return jsonResponse({ ok: false, message: "로그인이 필요합니다." }, 401);
+    return respond({ ok: false, message: "로그인이 필요합니다." }, 401);
   }
 
   let payload: unknown;
   try {
     payload = await req.json();
   } catch {
-    return jsonResponse(
+    return respond(
       { ok: false, message: "요청 본문을 해석할 수 없습니다." },
       400,
     );
   }
 
-  // `sentence` must be a string. Without this check a non-string (e.g. an
-  // object or an array) was coerced by String() into "[object Object]" and
-  // sent to Gemini as if it were a sentence. Rejected before any quota is
-  // consumed - a malformed request never reaches the paid API, so there is
-  // nothing to rate limit.
-  const sentence = (payload as { sentence?: unknown } | null)?.sentence;
-  if (typeof sentence !== "string") {
-    return jsonResponse(
+  // Validate type, non-empty content and length BEFORE consuming any quota:
+  // a malformed, blank or over-long request never reaches Gemini and must not
+  // burn the user's per-minute or daily allowance.
+  const rawSentence = (payload as { sentence?: unknown } | null)?.sentence;
+  const sentence = typeof rawSentence === "string"
+    ? normalizeJapaneseSentenceInput(rawSentence)
+    : "";
+  if (!sentence) {
+    return respond(
       {
         ok: false,
         reason: "emptySentence",
@@ -94,10 +104,22 @@ Deno.serve(async (req) => {
       400,
     );
   }
+  if (sentence.length > maxSentenceLength) {
+    return respond(
+      {
+        ok: false,
+        reason: "too-long",
+        message: aiSentenceAnalysisMessages.tooLong,
+        rawText: "",
+        sourceSentence: sentence,
+      },
+      400,
+    );
+  }
 
   const apiKey = Deno.env.get("GEMINI_API_KEY") ?? "";
   if (!apiKey) {
-    return jsonResponse(
+    return respond(
       { ok: false, message: "서버에 GEMINI_API_KEY가 설정되지 않았습니다." },
       500,
     );
@@ -134,7 +156,7 @@ Deno.serve(async (req) => {
 
   const decision = usage as UsageDecision | null;
   if (usageError || !decision) {
-    return jsonResponse(
+    return respond(
       { ok: false, message: "사용량 확인 중 오류가 발생했습니다." },
       500,
     );
@@ -142,7 +164,7 @@ Deno.serve(async (req) => {
 
   if (!decision.allowed) {
     if (decision.reason === "rate-limited-daily") {
-      return jsonResponse(
+      return respond(
         {
           ok: false,
           reason: "rate-limited-daily",
@@ -151,7 +173,7 @@ Deno.serve(async (req) => {
         429,
       );
     }
-    return jsonResponse(
+    return respond(
       {
         ok: false,
         reason: "rate-limited-minute",
@@ -167,9 +189,9 @@ Deno.serve(async (req) => {
       apiKey,
       model: ANALYSIS_MODEL,
     });
-    return jsonResponse(result, result.ok ? 200 : 400);
+    return respond(result, result.ok ? 200 : 400);
   } catch (error) {
-    return jsonResponse(
+    return respond(
       { ok: false, message: (error as Error).message || "AI 분석 요청 실패" },
       502,
     );

@@ -173,9 +173,9 @@ describe("reviewQueueDueDate / reviewSnapshot", () => {
   });
 
   it("captures exactly what a completion overwrites", () => {
-    expect(reviewSnapshot({ review: "오늘", reviewDueDate: "", lastReviewedAt: "x", title: "y" }))
-      .toEqual({ review: "오늘", reviewDueDate: "", lastReviewedAt: "x" });
-    expect(reviewSnapshot({})).toEqual({ review: "대기", reviewDueDate: "", lastReviewedAt: "" });
+    expect(reviewSnapshot({ review: "오늘", reviewDueDate: "", reviewStep: "일주일", lastReviewedAt: "x", title: "y" }))
+      .toEqual({ review: "오늘", reviewDueDate: "", reviewStep: "일주일", lastReviewedAt: "x" });
+    expect(reviewSnapshot({})).toEqual({ review: "대기", reviewDueDate: "", reviewStep: "", lastReviewedAt: "" });
   });
 });
 

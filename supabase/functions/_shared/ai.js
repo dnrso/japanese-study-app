@@ -168,12 +168,27 @@ export async function analyzeJapaneseSentence({
   return text;
 }
 
-// Minimal structural contract mirrored from packages/storage-core's
-// parseDailyEntry: the raw text must open with a "# " heading line and
-// contain at least a 읽기 line and a 해석 line. This is the same shape the
-// client validates before saving a card, so a conversational reply (no
-// leading "# ", no 읽기/해석 lines) is rejected here before it ever reaches
-// the client.
+// Minimal structural contract mirrored from packages/core's
+// diagnoseSentenceBlockStructure: the raw text must open with a first-line
+// original sentence ("# [일본어]", "#[일본어]", or plain "[일본어]") placed
+// directly before the 읽기/해석 lines, and contain both 읽기 and 해석 lines.
+// This is the same shape the client validates before saving a card, so a
+// conversational reply or preamble text before the block is rejected here
+// before it ever reaches the client.
+const sentenceStructuralLabelLine = /^(?:읽기(?:\s|$)|해석(?:\s|$)|(?:-\s*)?(?:\*\*)?(?:단어장|문법|표현)(?:\*\*)?$)/;
+
+function extractSentenceHeadingLine(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed || sentenceStructuralLabelLine.test(trimmed)) {
+    return "";
+  }
+  const withoutHash = trimmed.replace(/^#{1,6}\s*/, "").trim();
+  if (!withoutHash || sentenceStructuralLabelLine.test(withoutHash)) {
+    return "";
+  }
+  return withoutHash;
+}
+
 export function hasValidSentenceBlockStructure(rawText) {
   const lines = String(rawText || "")
     .split(/\r?\n/)
@@ -182,7 +197,10 @@ export function hasValidSentenceBlockStructure(rawText) {
   if (!lines.length) {
     return false;
   }
-  if (!lines[0].startsWith("# ")) {
+  const firstFieldIndex = lines.findIndex(line => line.startsWith("읽기") || line.startsWith("해석"));
+  const hasHeading = Boolean(extractSentenceHeadingLine(lines[0]))
+    && (firstFieldIndex === 1 || (firstFieldIndex === -1 && lines[0].startsWith("#")));
+  if (!hasHeading) {
     return false;
   }
   const hasReading = lines.some(line => line.startsWith("읽기"));

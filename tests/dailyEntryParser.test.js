@@ -381,3 +381,27 @@ describe("quoted terms instead of backticks", () => {
     expect(parsed.words).toMatchObject([{ title: "言う", meaning: "'say'라는 뜻" }]);
   });
 });
+
+describe("first-line sentence heading formats", () => {
+  const bodyLines = [
+    "읽기 きょう つかれた",
+    "해석 오늘 피곤했어",
+    "단어장",
+    "`今日` (きょう) 오늘 | 한자=今 (이제 금), 日 (날 일) | 품사=명사 | 문자=한자",
+    "문법",
+    "`疲れた` 과거·완료 상태"
+  ].join("\n");
+
+  it.each([
+    ["# [일본어]", `# 今日疲れた\n${bodyLines}`],
+    ["#[일본어]", `#今日疲れた\n${bodyLines}`],
+    ["[일본어]", `今日疲れた\n${bodyLines}`]
+  ])("extracts the sentence title and children consistently for %s", (_label, raw) => {
+    const parsed = parseDailyEntry("sentence", raw);
+    expect(parsed.title).toBe("今日疲れた");
+    expect(parsed.reading).toBe("きょう つかれた");
+    expect(parsed.meaning).toBe("오늘 피곤했어");
+    expect(parsed.words).toMatchObject([{ title: "今日", reading: "きょう", meaning: "오늘" }]);
+    expect(parsed.grammar).toMatchObject([{ title: "疲れた", meaning: "과거·완료 상태" }]);
+  });
+});

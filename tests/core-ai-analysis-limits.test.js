@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { AI_ANALYSIS_LIMITS } from "@nihongo-study/core";
+import { getCorsHeaders } from "../supabase/functions/_shared/cors.ts";
 
 // AI_ANALYSIS_LIMITS is a display-only copy of limits that are enforced
 // server-side, and nothing imports the server values at runtime (the edge
@@ -76,5 +77,28 @@ describe("AI_ANALYSIS_LIMITS", () => {
     expect(match, "daily-limit 429 message not found in the edge function")
       .not.toBeNull();
     expect(Number(match[1])).toBe(dailyLimit);
+  });
+
+  it("validates empty and over-length input before consuming AI usage quota", () => {
+    const consumeIndex = edgeFunctionSource.indexOf('"consume_ai_usage"');
+    const emptyCheckIndex = edgeFunctionSource.indexOf('"emptySentence"');
+    const lengthCheckIndex = edgeFunctionSource.indexOf('"too-long"');
+    expect(consumeIndex).toBeGreaterThan(-1);
+    expect(emptyCheckIndex).toBeGreaterThan(-1);
+    expect(lengthCheckIndex).toBeGreaterThan(-1);
+    expect(emptyCheckIndex).toBeLessThan(consumeIndex);
+    expect(lengthCheckIndex).toBeLessThan(consumeIndex);
+  });
+
+  it("restricts CORS to ALLOWED_ORIGINS when configured and falls back to * when unset", () => {
+    const reqAllowed = new Request("https://fn.example", { headers: { Origin: "https://dnrso.github.io" } });
+    const reqBlocked = new Request("https://fn.example", { headers: { Origin: "https://evil.example" } });
+    const allowlist = "https://dnrso.github.io/, http://localhost:5173";
+
+    expect(getCorsHeaders(reqAllowed, allowlist)["Access-Control-Allow-Origin"]).toBe("https://dnrso.github.io");
+    expect(getCorsHeaders(reqAllowed, allowlist).Vary).toBe("Origin");
+    expect(getCorsHeaders(reqBlocked, allowlist)["Access-Control-Allow-Origin"]).toBeUndefined();
+    expect(getCorsHeaders(reqBlocked, allowlist).Vary).toBe("Origin");
+    expect(getCorsHeaders(reqBlocked, "")["Access-Control-Allow-Origin"]).toBe("*");
   });
 });

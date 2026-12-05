@@ -37,23 +37,42 @@ export function clampQuizQuestionFontSize(value) {
 // Minimal structural contract for an AI-generated (or manually written)
 // sentence analysis block, mirrored from packages/storage-core's
 // parseDailyEntry and supabase/functions/_shared/ai.js's
-// hasValidSentenceBlockStructure: the raw text must open with a "# "
-// heading line and contain at least a 읽기 line and a 해석 line. Used to
-// reject conversational AI replies (no structured block) before they are
-// ever saved as a sentence card, and (via diagnoseSentenceBlockStructure)
+// hasValidSentenceBlockStructure: the raw text must open with a first-line
+// original sentence ("# [일본어]", "#[일본어]", or plain "[일본어]") placed
+// directly before the 읽기/해석 lines, and contain both 읽기 and 해석 lines.
+// Used to reject conversational AI replies (no structured block) before they
+// are ever saved as a sentence card, and (via diagnoseSentenceBlockStructure)
 // to tell a user manually typing a block which part they're missing.
 //
 // diagnoseSentenceBlockStructure is the source of truth for both checks -
 // hasValidSentenceBlockStructure is implemented in terms of it so the two
 // can't drift apart.
+const SENTENCE_STRUCTURAL_LABEL_LINE = /^(?:읽기(?:\s|$)|해석(?:\s|$)|(?:-\s*)?(?:\*\*)?(?:단어장|문법|표현)(?:\*\*)?$)/;
+
+function extractSentenceHeadingLine(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed || SENTENCE_STRUCTURAL_LABEL_LINE.test(trimmed)) {
+    return "";
+  }
+  const withoutHash = trimmed.replace(/^#{1,6}\s*/, "").trim();
+  if (!withoutHash || SENTENCE_STRUCTURAL_LABEL_LINE.test(withoutHash)) {
+    return "";
+  }
+  return withoutHash;
+}
+
 export function diagnoseSentenceBlockStructure(rawText) {
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map(line => line.trim())
     .filter(Boolean);
+  const firstFieldIndex = lines.findIndex(line => line.startsWith("읽기") || line.startsWith("해석"));
+  const hasHeading = lines.length > 0
+    && Boolean(extractSentenceHeadingLine(lines[0]))
+    && (firstFieldIndex === 1 || (firstFieldIndex === -1 && lines[0].startsWith("#")));
   const missing = [];
-  if (!lines.length || !lines[0].startsWith("# ")) {
-    missing.push("원문(#으로 시작)");
+  if (!hasHeading) {
+    missing.push("원문");
   }
   if (!lines.some(line => line.startsWith("읽기"))) {
     missing.push("읽기");
@@ -131,10 +150,13 @@ export function resolveQuizSettings(raw) {
 }
 
 // What a quiz answer does to the item's review schedule (pure).
-//  - wrong: back to "오늘" (due now), whatever the item had.
+//  - wrong: back to "오늘" (due now, clearing any carried reviewStep), whatever
+//    the item had.
 //  - correct on an item that is due (review 오늘/대기, or a scheduled interval
 //    whose due date has passed): one step up the interval ladder
-//    (REVIEW_QUEUE_INTERVALS order); the top stays at the top.
+//    (REVIEW_QUEUE_INTERVALS order) from the item's scheduled interval (or
+//    carried `reviewStep` when promoteDueReviews already flipped `review` to
+//    "오늘"); the top stays at the top.
 //  - correct on an item scheduled in the future: nothing, so replaying a quiz
 //    cannot inflate intervals.
 // `advance` is meant to be saved like a review-queue interval button
@@ -146,12 +168,14 @@ export function quizReviewOutcome(item, correct, { today = dateKey(new Date()) }
     return none;
   }
   const review = item.review || "대기";
-  if (!correct) {
-    return review === "오늘" ? none : { action: "reset", review: "오늘" };
-  }
   const ladder = Object.keys(REVIEW_QUEUE_INTERVALS);
-  const step = ladder.indexOf(review);
-  const due = isReviewDue(item) || (step >= 0 && Boolean(item.reviewDueDate) && item.reviewDueDate <= today);
+  const directStep = ladder.indexOf(review);
+  const carriedStep = review === "오늘" ? ladder.indexOf(item.reviewStep || "") : -1;
+  const step = directStep >= 0 ? directStep : carriedStep;
+  if (!correct) {
+    return review === "오늘" && step < 0 ? none : { action: "reset", review: "오늘" };
+  }
+  const due = isReviewDue(item) || (directStep >= 0 && Boolean(item.reviewDueDate) && item.reviewDueDate <= today);
   if (!due) {
     return none;
   }
@@ -214,6 +238,7 @@ export function reviewSnapshot(item = {}) {
   return {
     review: item.review || "대기",
     reviewDueDate: item.reviewDueDate || "",
+    reviewStep: item.reviewStep || "",
     lastReviewedAt: item.lastReviewedAt || ""
   };
 }

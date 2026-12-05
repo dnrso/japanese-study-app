@@ -38,6 +38,20 @@ describe("quizReviewOutcome", () => {
     });
   });
 
+  it("climbs from carried reviewStep when promoteDueReviews already flipped review to 오늘", () => {
+    const ladder = ["내일", "3일 후", "일주일", "2주일", "한달"];
+    ladder.forEach((reviewStep, index) => {
+      expect(outcome(item("오늘", { reviewStep }), true)).toEqual({
+        action: "advance",
+        review: ladder[Math.min(index + 1, ladder.length - 1)]
+      });
+    });
+    // Missing a promoted item resets its carried step back to 오늘.
+    expect(outcome(item("오늘", { reviewStep: "일주일" }), false)).toEqual({ action: "reset", review: "오늘" });
+    // 대기 ignores any stale reviewStep and starts cleanly at 내일.
+    expect(outcome(item("대기", { reviewStep: "일주일" }), true)).toEqual({ action: "advance", review: "내일" });
+  });
+
   it("keeps the top of the ladder at the top", () => {
     expect(outcome(item("한달", { reviewDueDate: "2026-11-01" }), true)).toEqual({ action: "advance", review: "한달" });
   });

@@ -25,7 +25,7 @@ import "fake-indexeddb/auto";
 import { describe, it, expect, vi } from "vitest";
 import { createIdbStorage } from "@nihongo-study/storage-idb";
 import { createSampleState, missingDailyEntryMessage } from "@nihongo-study/storage-core";
-import { mergeBackupData } from "../packages/core/src/index.js";
+import { mergeBackupData, quizReviewOutcome, reviewSnapshot } from "../packages/core/src/index.js";
 
 import {
   storageContract,
@@ -472,7 +472,7 @@ describe("storage conformance: storage-idb", () => {
     expect(untouched.lastReviewedAt).toBe("");
   });
 
-  it("promotes items whose due date has passed to 오늘 on the next read", async () => {
+  it("promotes items whose due date has passed to 오늘 on the next read while preserving reviewStep", async () => {
     const store = await freshStore();
     const state = await store.upsertItem({
       kind: "word",
@@ -484,6 +484,38 @@ describe("storage conformance: storage-idb", () => {
     const promoted = byTitle(state.items, "만기복습");
     expect(promoted.review).toBe("오늘");
     expect(promoted.reviewDueDate).toBe("");
+    expect(promoted.reviewStep).toBe("내일");
+
+    // Through real storage + quizReviewOutcome, a promoted item advances to the
+    // next rung (3일 후 -> 일주일 -> 2주일 -> 한달) instead of sticking at 내일.
+    const ladder = ["내일", "3일 후", "일주일", "2주일", "한달"];
+    let current = promoted;
+    for (let index = 0; index < ladder.length; index += 1) {
+      const expectedNext = ladder[Math.min(index + 1, ladder.length - 1)];
+      const decision = quizReviewOutcome(current, true);
+      expect(decision).toEqual({ action: "advance", review: expectedNext });
+      const completed = await store.completeReview([{ id: current.id, review: decision.review }], studyDate);
+      expect(byTitle(completed.items, "만기복습").reviewStep).toBe(expectedNext);
+      // Simulate the scheduled due date arriving and promoteDueReviews running.
+      const dueAgain = await store.upsertItem({ id: current.id, reviewDueDate: "2020-01-01" });
+      current = byTitle(dueAgain.items, "만기복습");
+      expect(current.review).toBe("오늘");
+      expect(current.reviewStep).toBe(expectedNext);
+    }
+
+    // Undo restores the carried reviewStep too.
+    const snap = reviewSnapshot(current);
+    expect(snap.reviewStep).toBe("한달");
+    await store.completeReview([{ id: current.id, review: "내일" }], studyDate);
+    const undone = await store.restoreItemReview(current.id, snap, studyDate);
+    expect(byTitle(undone.items, "만기복습")).toMatchObject({ review: "오늘", reviewDueDate: "", reviewStep: "한달" });
+
+    // A quiz miss resets reviewStep so the next correct answer restarts at 내일.
+    const missDecision = quizReviewOutcome(byTitle(undone.items, "만기복습"), false);
+    expect(missDecision).toEqual({ action: "reset", review: "오늘" });
+    const reset = await store.updateItemReview(current.id, missDecision.review, studyDate);
+    expect(byTitle(reset.items, "만기복습").reviewStep).toBe("");
+    expect(quizReviewOutcome(byTitle(reset.items, "만기복습"), true)).toEqual({ action: "advance", review: "내일" });
   });
 
   // ------------------------------------------------------------------- quiz

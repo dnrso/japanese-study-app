@@ -146,6 +146,40 @@ describe("browser and capacitor providers", () => {
     expect(warn).toHaveBeenCalled();
     expect(createCapacitorProvider(TextToSpeech, { isNative: () => false }).isAvailable()).toBe(false);
   });
+
+  it("capacitor provider stops ongoing speech on stop() and before a new speak(), dropping superseded calls", async () => {
+    let releaseStop;
+    const stop = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { releaseStop = resolve; }))
+      .mockImplementation(async () => {});
+    const speak = vi.fn(async () => {});
+    const warn = vi.fn();
+    const provider = createCapacitorProvider({ speak, stop }, { isNative: () => true, warn });
+
+    const first = provider.speak("一");
+    const second = provider.speak("二");
+    await second;
+    releaseStop();
+    await first;
+
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak).toHaveBeenCalledWith({ text: "二", lang: "ja-JP", rate: 0.95 });
+
+    provider.stop();
+    expect(stop).toHaveBeenCalledTimes(3);
+
+    // Non-native stop() is a no-op; stop() failures are logged rather than thrown.
+    const nonNativeStop = vi.fn(async () => {});
+    createCapacitorProvider({ speak, stop: nonNativeStop }, { isNative: () => false, warn }).stop();
+    expect(nonNativeStop).not.toHaveBeenCalled();
+
+    const failingStop = vi.fn(async () => { throw new Error("stop failed"); });
+    createCapacitorProvider({ speak, stop: failingStop }, { isNative: () => true, warn }).stop();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(warn).toHaveBeenCalled();
+  });
 });
 
 describe("browser japanese voice selection", () => {

@@ -192,6 +192,49 @@ export async function retrySync(ctx) {
   return ctx.syncCoordinator.syncNow();
 }
 
+const DEFAULT_VISIBILITY_SYNC_INTERVAL_MS = 30_000;
+
+// Triggers automatic pull/merge sync when the user returns to the tab or
+// regains network connectivity, so edits made on another device show up
+// without requiring a manual retry click.
+export function wireAutoSyncTriggers(ctx, {
+  windowRef = globalThis.window,
+  documentRef = globalThis.document,
+  minIntervalMs = DEFAULT_VISIBILITY_SYNC_INTERVAL_MS,
+  now = () => Date.now()
+} = {}) {
+  const handleOnline = () => {
+    const state = ctx.syncCoordinator.getState();
+    if (!state.authenticated || state.status === "syncing") {
+      return;
+    }
+    void ctx.syncCoordinator.syncNow();
+  };
+
+  const handleVisibilityChange = () => {
+    if (documentRef?.visibilityState !== "visible") {
+      return;
+    }
+    const state = ctx.syncCoordinator.getState();
+    if (!state.authenticated || state.status === "syncing") {
+      return;
+    }
+    const lastMs = state.lastSuccessAt ? Date.parse(state.lastSuccessAt) : NaN;
+    const isStale = !Number.isFinite(lastMs) || now() - lastMs >= minIntervalMs;
+    if (state.status === "error" || isStale) {
+      void ctx.syncCoordinator.syncNow();
+    }
+  };
+
+  windowRef?.addEventListener?.("online", handleOnline);
+  documentRef?.addEventListener?.("visibilitychange", handleVisibilityChange);
+
+  return () => {
+    windowRef?.removeEventListener?.("online", handleOnline);
+    documentRef?.removeEventListener?.("visibilitychange", handleVisibilityChange);
+  };
+}
+
 // Native-only: listens for the OAuth redirect deep link (Capacitor's
 // "appUrlOpen" event, fired when the system browser hands control back to
 // MainActivity via the custom-scheme intent-filter) and forwards matching
