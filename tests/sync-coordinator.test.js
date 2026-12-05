@@ -5,7 +5,8 @@ import {
 } from "../packages/sync/src/index.js";
 import {
   renderAccountStatus,
-  wireAuthChange
+  wireAuthChange,
+  wireAutoSyncTriggers
 } from "../apps/web/src/syncSetup.js";
 
 function session(id = "user-1") {
@@ -300,5 +301,67 @@ describe("web auth and status wiring", () => {
     renderAccountStatus(ctx);
     expect(elements.get("accountStatus").innerHTML).toContain("offline");
     expect(elements.get("syncRetryBtn").disabled).toBe(false);
+  });
+
+  it("wires online and visibilitychange auto-sync triggers with staleness throttling and cleanup", () => {
+    const winListeners = new Map();
+    const docListeners = new Map();
+    const windowRef = {
+      addEventListener: vi.fn((type, fn) => winListeners.set(type, fn)),
+      removeEventListener: vi.fn((type, fn) => {
+        if (winListeners.get(type) === fn) winListeners.delete(type);
+      })
+    };
+    const documentRef = {
+      visibilityState: "visible",
+      addEventListener: vi.fn((type, fn) => docListeners.set(type, fn)),
+      removeEventListener: vi.fn((type, fn) => {
+        if (docListeners.get(type) === fn) docListeners.delete(type);
+      })
+    };
+    let currentTime = Date.parse("2026-12-04T01:00:00.000Z");
+    let coordinatorState = {
+      authenticated: true,
+      status: "success",
+      lastSuccessAt: "2026-12-04T00:59:50.000Z" // 10s ago (fresh)
+    };
+    const syncCoordinator = {
+      getState: () => coordinatorState,
+      syncNow: vi.fn()
+    };
+
+    const cleanup = wireAutoSyncTriggers({ syncCoordinator }, {
+      windowRef,
+      documentRef,
+      minIntervalMs: 30_000,
+      now: () => currentTime
+    });
+
+    // Fresh tab return skips sync.
+    docListeners.get("visibilitychange")();
+    expect(syncCoordinator.syncNow).not.toHaveBeenCalled();
+
+    // Once stale (>= 30s), returning to the tab pulls automatically.
+    currentTime += 30_000;
+    docListeners.get("visibilitychange")();
+    expect(syncCoordinator.syncNow).toHaveBeenCalledTimes(1);
+
+    // Hidden tab never triggers.
+    documentRef.visibilityState = "hidden";
+    docListeners.get("visibilitychange")();
+    expect(syncCoordinator.syncNow).toHaveBeenCalledTimes(1);
+
+    // Coming back online triggers immediately when authenticated and not syncing.
+    winListeners.get("online")();
+    expect(syncCoordinator.syncNow).toHaveBeenCalledTimes(2);
+
+    // Signed out skips triggers.
+    coordinatorState = { authenticated: false, status: "idle", lastSuccessAt: null };
+    winListeners.get("online")();
+    expect(syncCoordinator.syncNow).toHaveBeenCalledTimes(2);
+
+    cleanup();
+    expect(windowRef.removeEventListener).toHaveBeenCalledWith("online", expect.any(Function));
+    expect(documentRef.removeEventListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
   });
 });

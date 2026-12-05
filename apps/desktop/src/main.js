@@ -1,6 +1,7 @@
-const { app, BrowserWindow, dialog, ipcMain, protocol } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, protocol, shell } = require("electron");
 const path = require("path");
 const { registerTtsHandlers } = require("./ttsHandlers");
+const { attachNavigationGuards } = require("./navigationGuard");
 const {
   APP_SCHEME,
   APP_ENTRY_URL,
@@ -27,6 +28,10 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false
     }
+  });
+
+  attachNavigationGuards(mainWindow.webContents, {
+    openExternal: url => shell.openExternal(url)
   });
 
   mainWindow.loadURL(APP_ENTRY_URL);

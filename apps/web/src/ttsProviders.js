@@ -90,17 +90,44 @@ export function createDesktopVoicevoxProvider(bridgeTts, {
 }
 
 export function createCapacitorProvider(TextToSpeech, { isNative = () => false, warn = console.warn } = {}) {
+  let token = 0;
+
+  function stop() {
+    token += 1;
+    if (!isNative() || typeof TextToSpeech?.stop !== "function") {
+      return;
+    }
+    Promise.resolve(TextToSpeech.stop()).catch(error => {
+      warn("네이티브 TTS 중지에 실패했습니다:", error);
+    });
+  }
+
+  async function speak(text) {
+    const myToken = ++token;
+    if (typeof TextToSpeech?.stop === "function") {
+      try {
+        await TextToSpeech.stop();
+      } catch (error) {
+        warn("네이티브 TTS 중지에 실패했습니다:", error);
+      }
+      if (myToken !== token) {
+        return; // superseded by a newer speak()/stop()
+      }
+    }
+    try {
+      await TextToSpeech.speak({ text, lang: "ja-JP", rate: 0.95 });
+    } catch (error) {
+      // e.g. no TTS engine or no Japanese voice installed on the device -
+      // degrade to silence instead of crashing the UI.
+      warn("네이티브 TTS 재생에 실패했습니다:", error);
+    }
+  }
+
   return {
     id: "capacitor",
     isAvailable: () => Boolean(isNative()),
-    speak(text) {
-      TextToSpeech.speak({ text, lang: "ja-JP", rate: 0.95 }).catch(error => {
-        // e.g. no TTS engine or no Japanese voice installed on the device -
-        // degrade to silence instead of crashing the UI.
-        warn("네이티브 TTS 재생에 실패했습니다:", error);
-      });
-    },
-    stop() {}
+    speak,
+    stop
   };
 }
 

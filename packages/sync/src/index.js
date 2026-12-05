@@ -16,12 +16,31 @@ import { runSnapshotSync } from "./syncRun.js";
 
 export { createSyncCoordinator, createSyncingStorage } from "./coordinator.js";
 export {
+  SNAPSHOT_CONFLICT_CODE,
+  createSnapshotConflictError,
+  isSnapshotConflictError,
+  nextSnapshotUpdatedAt,
+  pushSnapshot
+} from "./snapshot.js";
+export { canonicalSnapshotSignature, snapshotsEquivalent } from "./syncRun.js";
+export {
   getSupabaseClient,
   hasAuthCallbackInUrl,
   hasStoredSupabaseSession,
   isSupabaseConfigured,
   resetSupabaseClientCache
 } from "./client.js";
+
+// Preserves subpath deployments (e.g. GitHub Pages `/japanese-study-app/`)
+// while stripping stale query/hash parameters from the OAuth redirect target.
+export function defaultWebRedirectTo(loc = globalThis.window?.location) {
+  const origin = String(loc?.origin || "");
+  if (!origin) {
+    return "";
+  }
+  const pathname = String(loc?.pathname || "");
+  return `${origin}${pathname}`;
+}
 
 async function readErrorResponseData(error) {
   const response = error?.context;
@@ -168,19 +187,20 @@ export function createSupabaseSync({
         storage,
         mergeSnapshots,
         pull: () => pullSnapshot(supabase, userId),
-        push: data => pushSnapshot(supabase, userId, data)
+        push: (data, options) => pushSnapshot(supabase, userId, data, options)
       });
     } catch (error) {
       return { skipped: true, reason: "error", error };
     }
   }
 
-  // `redirectTo` defaults to the web origin (existing behavior). Native
-  // (Capacitor) callers pass a custom-scheme redirectTo and
-  // `skipBrowserRedirect: true` so the returned `data.url` can be opened in
-  // the system browser (via @capacitor/browser) instead of navigating the
-  // in-app WebView away from the app.
-  async function signInWithGoogle({ redirectTo = window.location.origin, skipBrowserRedirect = false } = {}) {
+  // `redirectTo` defaults to the current web origin + pathname so subpath
+  // deployments (such as GitHub Pages `/japanese-study-app/`) return to the
+  // app instead of the host root. Native (Capacitor) callers pass a
+  // custom-scheme redirectTo and `skipBrowserRedirect: true` so the returned
+  // `data.url` can be opened in the system browser (via @capacitor/browser)
+  // instead of navigating the in-app WebView away from the app.
+  async function signInWithGoogle({ redirectTo = defaultWebRedirectTo(), skipBrowserRedirect = false } = {}) {
     if (!isEnabled) {
       return { skipped: true, reason: "disabled" };
     }
