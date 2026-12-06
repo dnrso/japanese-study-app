@@ -46,6 +46,7 @@ import {
 import {
   createConfirmDialog,
   createItemDialog,
+  createSentenceDialog,
   createTaskDialog,
   createToastController,
   formatDeleteUndoMessage
@@ -124,6 +125,7 @@ function byId(id) {
 const toast = createToastController({ byId });
 const confirmModal = createConfirmDialog({ byId });
 const taskModal = createTaskDialog({ byId });
+const sentenceModal = createSentenceDialog({ byId });
 const itemModal = createItemDialog({
   byId,
   kindLabels,
@@ -197,7 +199,9 @@ const reviewController = createReviewController({
   getState: () => state,
   setState: nextState => { state = nextState; },
   getSelectedDate: () => selectedDate,
+  getCurrentPage: currentPage,
   getSearchTerm: () => searchTerm,
+  speak,
   applyPagePatch,
   renderHelpers,
   renderAll,
@@ -233,6 +237,7 @@ const todayController = createTodayController({
   sync,
   toast,
   taskModal,
+  sentenceModal,
   getState: () => state,
   setState: nextState => { state = nextState; },
   getSelectedDate: () => selectedDate,
@@ -313,6 +318,8 @@ const quizController = createQuizController({
   getCurrentPage: currentPage,
   getQuizReflectInReview: () => settingsController.getQuizReflectInReview(),
   getQuizSessionSize: () => settingsController.getQuizSessionSize(),
+  getQuizHideReading: () => settingsController.getQuizHideReading(),
+  setQuizHideReading: value => settingsController.setQuizHideReading(value),
   getKanjiWordLimit: () => settingsController.resolvedKanjiWordLimit(),
   wordsUsingKanji,
   linkedEntriesForAnySentence,
@@ -457,6 +464,7 @@ function bindEvents() {
   toast.bind();
   confirmModal.bind();
   taskModal.bind();
+  sentenceModal.bind();
   itemModal.bind();
   itemDialogs.bindEvents();
   reviewController.bindEvents();
@@ -517,6 +525,18 @@ async function handleBodyClick(event) {
   const taskTarget = event.target.closest("[data-toggle-task]");
   if (taskTarget) {
     await todayController.toggleTask(taskTarget.dataset.toggleTask);
+    return;
+  }
+
+  const editTaskTarget = event.target.closest("[data-edit-task]");
+  if (editTaskTarget) {
+    todayController.editTask(editTaskTarget.dataset.editTask);
+    return;
+  }
+
+  const deleteTaskTarget = event.target.closest("[data-delete-task]");
+  if (deleteTaskTarget) {
+    await todayController.deleteTask(deleteTaskTarget.dataset.deleteTask);
     return;
   }
 
@@ -669,6 +689,11 @@ async function handleBodyClick(event) {
     return;
   }
 
+  const reviewRowTarget = event.target.closest("#reviewCards .review-row");
+  if (reviewRowTarget) {
+    reviewController.setActiveReviewId(reviewRowTarget.dataset.itemId);
+  }
+
   const kanjiWordsTarget = event.target.closest("[data-show-kanji-words]");
   if (kanjiWordsTarget) {
     wordsController.clearFilterSelects();
@@ -722,6 +747,12 @@ async function handleBodyClick(event) {
     return;
   }
 
+  const editDailyTarget = event.target.closest("[data-edit-daily-entry]");
+  if (editDailyTarget) {
+    todayController.editDailyEntry(editDailyTarget.dataset.editDailyEntry);
+    return;
+  }
+
   const deleteDailyTarget = event.target.closest("[data-delete-daily-entry]");
   if (deleteDailyTarget) {
     await todayController.deleteDailyEntry(deleteDailyTarget.dataset.deleteDailyEntry);
@@ -737,6 +768,12 @@ async function handleBodyClick(event) {
   const openQuizNoteTarget = event.target.closest("[data-quiz-open-note]");
   if (openQuizNoteTarget) {
     quizController.openNoteFromQuiz(openQuizNoteTarget.dataset.quizOpenNote);
+    return;
+  }
+
+  const retryMissedTarget = event.target.closest("[data-quiz-retry-missed]");
+  if (retryMissedTarget) {
+    quizController.retryMissedQuiz(retryMissedTarget.dataset.quizRetryMissed);
     return;
   }
 
@@ -757,6 +794,18 @@ async function handleBodyClick(event) {
   const kanjiChoice = event.target.closest("[data-kanji-quiz-choice]");
   if (kanjiChoice) {
     await quizController.submitChoice("kanji", kanjiChoice.dataset.kanjiQuizChoice);
+    return;
+  }
+
+  const grammarChoice = event.target.closest("[data-grammar-quiz-choice]");
+  if (grammarChoice) {
+    await quizController.submitChoice("grammar", grammarChoice.dataset.grammarQuizChoice);
+    return;
+  }
+
+  const expressionChoice = event.target.closest("[data-expression-quiz-choice]");
+  if (expressionChoice) {
+    await quizController.submitChoice("expression", expressionChoice.dataset.expressionQuizChoice);
     return;
   }
 

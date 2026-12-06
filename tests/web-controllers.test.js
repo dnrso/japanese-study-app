@@ -129,7 +129,7 @@ describe("createSettingsController", () => {
     const store = new Map([
       ["nihongo-study.listPageSizes", JSON.stringify({ words: 50, sentences: 999 })],
       ["nihongo-study.kanjiWordLimit", "all"],
-      ["nihongo-study.quizSettings", JSON.stringify({ questionFontSize: 40, reflectInReview: false, sessionSize: 20 })]
+      ["nihongo-study.quizSettings", JSON.stringify({ questionFontSize: 40, reflectInReview: false, sessionSize: 20, hideReading: true })]
     ]);
     const storage = {
       getItem: key => store.get(key) ?? null,
@@ -142,6 +142,7 @@ describe("createSettingsController", () => {
     };
     const elements = new Map([
       ["quizReflectInReviewCheckbox", { checked: true }],
+      ["quizHideReadingCheckbox", { checked: false }],
       ["kanjiWordLimit", { value: "" }],
       ["listPageSize-words", { value: "" }],
       ["listPageSize-sentences", { value: "" }]
@@ -163,10 +164,16 @@ describe("createSettingsController", () => {
     expect(controller.getQuizQuestionFontSize()).toBe(40);
     expect(controller.getQuizReflectInReview()).toBe(false);
     expect(controller.getQuizSessionSize()).toBe(20);
+    expect(controller.getQuizHideReading()).toBe(true);
 
     controller.renderQuizSettings();
     expect(styleSet).toHaveBeenCalledWith("--quiz-question-font-size", "40px");
     expect(elements.get("quizReflectInReviewCheckbox").checked).toBe(false);
+    expect(elements.get("quizHideReadingCheckbox").checked).toBe(true);
+
+    controller.setQuizHideReading(false);
+    expect(controller.getQuizHideReading()).toBe(false);
+    expect(elements.get("quizHideReadingCheckbox").checked).toBe(false);
 
     controller.renderListPageSizeSettings();
     expect(elements.get("kanjiWordLimit").value).toBe("all");
@@ -236,6 +243,152 @@ describe("targeted page invalidation and kanji helpers", () => {
       expect(reviewInvalidate).toHaveBeenCalledWith(expect.arrayContaining(["home", "words", "review"]));
       expect(reviewInvalidate.mock.calls[0][0]).not.toContain("notes");
       expect(reviewInvalidate.mock.calls[0][0]).not.toContain("settings");
+    } finally {
+      globalThis.document = origDoc;
+    }
+  });
+
+  it("supports task edit/delete+undo and sentence edit in todayController", async () => {
+    let state = {
+      tasks: [{ id: "t1", title: "단어 복습", tag: "단어", note: "10분", done: false }],
+      allDailyEntries: [{ id: "s1", kind: "sentence", title: "今日疲れた", reading: "きょう つかれた", meaning: "오늘 피곤했어" }],
+      dailyEntries: [{ id: "s1", kind: "sentence", title: "今日疲れた", reading: "きょう つかれた", meaning: "오늘 피곤했어" }]
+    };
+    let taskModalSession = null;
+    let sentenceModalSession = null;
+    let undoCb = null;
+    const store = {
+      updateTask: vi.fn(async (_id, patch) => ({ ...state, tasks: [{ ...state.tasks[0], ...patch }] })),
+      deleteTask: vi.fn(async () => ({ ...state, tasks: [] })),
+      restoreTask: vi.fn(async () => ({ ...state, tasks: [{ id: "t1", title: "수정됨", tag: "단어", note: "", done: false }] })),
+      updateDailyEntry: vi.fn(async (_id, patch) => ({ ...state, allDailyEntries: [{ ...state.allDailyEntries[0], ...patch }] }))
+    };
+    const invalidate = vi.fn();
+    const ctrl = createTodayController({
+      byId: () => null,
+      store,
+      sync: {},
+      toast: { show: vi.fn() },
+      taskModal: { open: session => { taskModalSession = session; } },
+      sentenceModal: { open: session => { sentenceModalSession = session; } },
+      getState: () => state,
+      setState: next => { state = next; },
+      getSelectedDate: () => "2026-12-05",
+      setSelectedDate: vi.fn(),
+      getCalendarMonth: () => "2026-12",
+      setCalendarMonth: vi.fn(),
+      getAccountSession: () => null,
+      dailyEntriesForSelectedDate: () => state.dailyEntries,
+      dailyEntriesByKind: () => [],
+      linkedEntriesForSentence: () => [],
+      applyPagePatch: vi.fn(),
+      renderHelpers: () => ({}),
+      renderAll: vi.fn(),
+      invalidatePages: invalidate,
+      refreshState: vi.fn(),
+      nextId: () => "id",
+      showDeleteUndoToast: ({ onUndo }) => { undoCb = onUndo; }
+    });
+
+    ctrl.editTask("t1");
+    expect(taskModalSession.task.id).toBe("t1");
+    await taskModalSession.onSave({ title: "수정됨", tag: "단어", note: "" });
+    expect(store.updateTask).toHaveBeenCalledWith("t1", { title: "수정됨", tag: "단어", note: "" }, "2026-12-05");
+    expect(invalidate).toHaveBeenCalledWith(["home"]);
+
+    await ctrl.deleteTask("t1");
+    expect(store.deleteTask).toHaveBeenCalledWith("t1", "2026-12-05");
+    expect(state.tasks).toEqual([]);
+    await undoCb();
+    expect(store.restoreTask).toHaveBeenCalledWith("t1", "2026-12-05");
+    expect(state.tasks).toHaveLength(1);
+
+    ctrl.editDailyEntry("s1");
+    expect(sentenceModalSession.entry.id).toBe("s1");
+    await sentenceModalSession.onSave({ title: "今日は疲れた", reading: "きょうは つかれた", meaning: "오늘은 피곤했어" });
+    expect(store.updateDailyEntry).toHaveBeenCalledWith(
+      "s1",
+      { title: "今日は疲れた", reading: "きょうは つかれた", meaning: "오늘은 피곤했어" },
+      "2026-12-05"
+    );
+  });
+
+  it("handles review queue keyboard shortcuts (Space reveal, 1 다시 defer, Enter recommended, 7 마스터, S speak)", async () => {
+    let state = {
+      items: [
+        { id: "w1", kind: "word", title: "天気", meaning: "날씨", review: "오늘", reviewStep: "3일 후" },
+        { id: "w2", kind: "word", title: "卒業", meaning: "졸업", review: "오늘", reviewStep: "한달" }
+      ]
+    };
+    const store = {
+      updateItemReview: vi.fn(async (id, review) => {
+        state = { items: state.items.map(item => item.id === id ? { ...item, review, reviewStep: "" } : item) };
+        return state;
+      }),
+      completeReview: vi.fn(async targets => {
+        const [{ id, review }] = targets;
+        state = { items: state.items.map(item => item.id === id ? { ...item, review, reviewStep: review === "마스터" ? "" : review } : item) };
+        return state;
+      }),
+      restoreItemReview: vi.fn(async () => state)
+    };
+    const speak = vi.fn();
+    const applyPagePatch = vi.fn();
+    const origDoc = globalThis.document;
+    globalThis.document = { querySelectorAll: () => [], querySelector: () => null };
+    try {
+      const reviewCtrl = createReviewController({
+        byId: () => null,
+        store,
+        toast: { show: vi.fn(), hide: vi.fn() },
+        getState: () => state,
+        setState: next => { state = next; },
+        getSelectedDate: () => "2026-12-05",
+        getCurrentPage: () => "review",
+        getSearchTerm: () => "",
+        speak,
+        applyPagePatch,
+        renderHelpers: () => ({
+          core: { groupReviewItemsByKind: items => [{ kind: "word", items }], reviewQueueDueDate: () => "2026-12-12", reviewRecommendation: () => ({ previousStep: "3일 후", recommendedReview: "일주일" }) },
+          escapeHtml: v => String(v),
+          highlight: v => String(v),
+          kindLabels: { word: "단어" }
+        }),
+        renderAll: vi.fn(),
+        invalidatePages: vi.fn()
+      });
+
+      const keyEvt = (key, extra = {}) => ({
+        key,
+        code: key === " " ? "Space" : "",
+        defaultPrevented: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        isComposing: false,
+        repeat: false,
+        target: {},
+        preventDefault: vi.fn(),
+        ...extra
+      });
+
+      // S speaks active item
+      const sEvt = keyEvt("s");
+      reviewCtrl.handleReviewKeydown(sEvt);
+      expect(speak).toHaveBeenCalledWith("天気");
+
+      // 1 triggers "다시" (updateItemReview("오늘")) and defers w1 behind w2
+      const againEvt = keyEvt("1");
+      reviewCtrl.handleReviewKeydown(againEvt);
+      await Promise.resolve();
+      expect(store.updateItemReview).toHaveBeenCalledWith("w1", "오늘", "2026-12-05");
+      expect(reviewCtrl.getActiveReviewId()).toBe("w2");
+
+      // Space reveals active item w2, then Enter triggers recommended interval (마스터 after 한달)
+      reviewCtrl.handleReviewKeydown(keyEvt(" "));
+      reviewCtrl.handleReviewKeydown(keyEvt("Enter"));
+      await Promise.resolve();
+      expect(store.completeReview).toHaveBeenCalledWith([{ id: "w2", review: "마스터" }], "2026-12-05");
     } finally {
       globalThis.document = origDoc;
     }

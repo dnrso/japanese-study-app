@@ -100,6 +100,7 @@ export function renderAppShell(byId) {
           ${noteDialogTemplate()}
           ${itemDialogTemplate()}
           ${taskDialogTemplate()}
+          ${sentenceDialogTemplate()}
           ${confirmDialogTemplate()}
           ${kanjiPageTemplate()}
           ${quizPageTemplate()}
@@ -387,7 +388,28 @@ function taskDialogTemplate() {
         </div>
         <p class="dialog-error" id="taskDialogError" role="alert" hidden></p>
         <div class="item-dialog-actions">
+          <button class="ghost-btn dialog-delete-btn" type="button" id="taskDialogDelete" hidden>삭제</button>
           <button class="ghost-btn" type="button" value="cancel" id="taskDialogCancel">취소</button>
+          <button class="primary-btn" type="submit" value="save">저장</button>
+        </div>
+      </form>
+    </dialog>
+  `;
+}
+
+function sentenceDialogTemplate() {
+  return `
+    <dialog class="item-dialog" id="sentenceDialog" aria-labelledby="sentenceDialogTitle">
+      <form method="dialog" id="sentenceDialogForm" novalidate>
+        <h2 class="panel-title" id="sentenceDialogTitle">문장 수정</h2>
+        <div class="form-grid" id="sentenceDialogFields">
+          <label class="form-field form-field-wide"><span>일본어 원문 <em>*</em></span><input name="title" lang="ja" required maxlength="300" placeholder="예: 今日疲れた" /></label>
+          <label class="form-field form-field-wide"><span>읽기</span><input name="reading" lang="ja" maxlength="400" placeholder="예: きょう つかれた" /></label>
+          <label class="form-field form-field-wide"><span>해석</span><textarea name="meaning" rows="3" maxlength="600" placeholder="자연스러운 한국어 해석"></textarea></label>
+        </div>
+        <p class="dialog-error" id="sentenceDialogError" role="alert" hidden></p>
+        <div class="item-dialog-actions">
+          <button class="ghost-btn" type="button" value="cancel" id="sentenceDialogCancel">취소</button>
           <button class="primary-btn" type="submit" value="save">저장</button>
         </div>
       </form>
@@ -457,32 +479,61 @@ function quizPageTemplate() {
         </div>
         <div class="quiz-weak-option" id="quizWeakOption">
           <label class="quiz-weak-toggle"><input type="checkbox" id="quizWeakOnlyCheckbox" data-quiz-weak-only /> <span>약한 항목만 풀기</span></label>
+          <label class="quiz-weak-toggle"><input type="checkbox" id="quizHideReadingQuickCheckbox" data-quiz-hide-reading /> <span>문제에서 읽기 숨기기</span></label>
           <span class="quiz-weak-summary" id="quizWeakSummary"></span>
         </div>
         <div class="quiz-grid" id="quizSelectGrid">
           <article class="quiz-card">
             <span class="badge red">단어</span>
             <strong>단어 퀴즈</strong>
-            <span class="quiz-card-desc">단어를 보고 뜻(또는 뜻을 보고 단어) 고르기</span>
+            <span class="quiz-card-desc">단어 뜻·읽기 고르기</span>
             <div class="quiz-card-pool" id="quizPool-word"></div>
             <div class="quiz-mode-options" aria-label="단어 퀴즈 유형">
               <label><input type="radio" name="wordQuizMode" value="random" checked /> 완전 랜덤</label>
               <label><input type="radio" name="wordQuizMode" value="jpToMeaning" /> 일본어 → 뜻</label>
               <label><input type="radio" name="wordQuizMode" value="meaningToJp" /> 뜻 → 일본어</label>
+              <label><input type="radio" name="wordQuizMode" value="jpToReading" /> 단어 → 읽기</label>
             </div>
             <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="word">시작</button>
           </article>
           <article class="quiz-card">
             <span class="badge yellow">한자</span>
             <strong>한자 퀴즈</strong>
-            <span class="quiz-card-desc">한자를 보고 뜻(또는 뜻을 보고 한자) 고르기</span>
+            <span class="quiz-card-desc">한자 뜻·읽기 고르기</span>
             <div class="quiz-card-pool" id="quizPool-kanji"></div>
             <div class="quiz-mode-options" aria-label="한자 퀴즈 유형">
               <label><input type="radio" name="kanjiQuizMode" value="random" checked /> 완전 랜덤</label>
               <label><input type="radio" name="kanjiQuizMode" value="kanjiToMeaning" /> 한자 → 뜻</label>
               <label><input type="radio" name="kanjiQuizMode" value="meaningToKanji" /> 뜻 → 한자</label>
+              <label><input type="radio" name="kanjiQuizMode" value="kanjiToReading" /> 한자 → 읽기</label>
             </div>
             <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="kanji">시작</button>
+          </article>
+          <article class="quiz-card">
+            <span class="badge blue">문법</span>
+            <strong>문법 퀴즈</strong>
+            <span class="quiz-card-desc">문장 빈칸 채우기(Cloze) 또는 문법·설명 고르기</span>
+            <div class="quiz-card-pool" id="quizPool-grammar"></div>
+            <div class="quiz-mode-options" aria-label="문법 퀴즈 유형">
+              <label><input type="radio" name="grammarQuizMode" value="auto" checked /> 자동 (빈칸 우선)</label>
+              <label><input type="radio" name="grammarQuizMode" value="cloze" /> 문장 빈칸만</label>
+              <label><input type="radio" name="grammarQuizMode" value="jpToMeaning" /> 문법 → 설명</label>
+              <label><input type="radio" name="grammarQuizMode" value="meaningToJp" /> 설명 → 문법</label>
+            </div>
+            <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="grammar">시작</button>
+          </article>
+          <article class="quiz-card">
+            <span class="badge green">표현</span>
+            <strong>표현 퀴즈</strong>
+            <span class="quiz-card-desc">문장 빈칸 채우기(Cloze) 또는 표현·뜻 고르기</span>
+            <div class="quiz-card-pool" id="quizPool-expression"></div>
+            <div class="quiz-mode-options" aria-label="표현 퀴즈 유형">
+              <label><input type="radio" name="expressionQuizMode" value="auto" checked /> 자동 (빈칸 우선)</label>
+              <label><input type="radio" name="expressionQuizMode" value="cloze" /> 문장 빈칸만</label>
+              <label><input type="radio" name="expressionQuizMode" value="jpToMeaning" /> 표현 → 뜻</label>
+              <label><input type="radio" name="expressionQuizMode" value="meaningToJp" /> 뜻 → 표현</label>
+            </div>
+            <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="expression">시작</button>
           </article>
           <article class="quiz-card">
             <span class="badge purple">문장</span>
@@ -498,19 +549,11 @@ function quizPageTemplate() {
             <div class="quiz-card-pool" id="quizPool-sentence-listen"></div>
             <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="sentence-listen">시작</button>
           </article>
-          <div class="quiz-card quiz-card-disabled" aria-disabled="true">
-            <span class="badge blue">문법</span>
-            <strong>문법 퀴즈</strong>
-            <span class="badge quiz-soon-badge">준비 중</span>
-          </div>
-          <div class="quiz-card quiz-card-disabled" aria-disabled="true">
-            <span class="badge green">표현</span>
-            <strong>표현 퀴즈</strong>
-            <span class="badge quiz-soon-badge">준비 중</span>
-          </div>
         </div>
         <div class="word-quiz-panel" id="wordQuizPanel" hidden></div>
         <div class="word-quiz-panel kanji-quiz-panel" id="kanjiQuizPanel" hidden></div>
+        <div class="word-quiz-panel grammar-quiz-panel" id="grammarQuizPanel" hidden></div>
+        <div class="word-quiz-panel expression-quiz-panel" id="expressionQuizPanel" hidden></div>
         <div class="word-quiz-panel sentence-quiz-panel" id="sentenceQuizPanel" hidden></div>
       </section>
     </section>
@@ -736,6 +779,12 @@ function settingsPageTemplate() {
           labelId: "quizReflectInReviewLabel",
           description: "틀리면 오늘 복습으로, 복습할 차례에 맞히면 다음 간격으로 넘깁니다.",
           control: `<input id="quizReflectInReviewCheckbox" type="checkbox" class="setting-switch" checked aria-labelledby="quizReflectInReviewLabel" />`
+        })}
+        ${settingRow({
+          label: "문제에서 읽기(후리가나) 숨기기",
+          labelId: "quizHideReadingLabel",
+          description: "단어·표현·문장 퀴즈에서 정답을 고르기 전까지 읽기를 가리고, 정답 확인 후 보여 줍니다.",
+          control: `<input id="quizHideReadingCheckbox" type="checkbox" class="setting-switch" aria-labelledby="quizHideReadingLabel" />`
         })}
       </section>
 

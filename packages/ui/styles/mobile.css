@@ -234,6 +234,12 @@
 
   .review-row-actions {
     flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .review-shortcut-hint,
+  .review-shortcut-key {
+    display: none;
   }
 
   /* ---- Settings rows ---- */
@@ -579,7 +585,9 @@
   }
 
   .sentence-row-actions,
-  .learned-card-actions {
+  .learned-card-actions,
+  .task-actions,
+  .daily-entry-actions {
     gap: 10px;
   }
 

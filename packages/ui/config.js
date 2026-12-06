@@ -7,7 +7,7 @@ export const tocByPage = {
   grammar: [["grammar-detail", "문법 상세", ""]],
   expressions: [["expressions-list", "표현 목록", ""]],
   kanji: [["kanji-grid", "한자 목록", ""]],
-  quiz: [["quiz-select", "퀴즈 선택", "4"]],
+  quiz: [["quiz-select", "퀴즈 선택", "6"]],
   review: [["review-queue", "복습 큐", ""]],
   notes: [["notes-list", "노트 목록", ""]],
   stats: [["stats-overview", "주간 통계", ""]],
@@ -32,8 +32,9 @@ export const badgeClassByKind = {
   source: "green"
 };
 
-export const reviewOptions = ["오늘", "내일", "3일 후", "일주일", "2주일", "한달", "대기"];
+export const reviewOptions = ["오늘", "내일", "3일 후", "일주일", "2주일", "한달", "마스터", "대기"];
 export const scheduledReviewOptions = ["내일", "3일 후", "일주일", "2주일", "한달"];
+export const reviewActionOptions = ["오늘", "내일", "3일 후", "일주일", "2주일", "한달", "마스터"];
 export const partOptions = ["명사", "대명사", "동사", "い형용사", "な형용사", "부사", "조사", "조동사", "접속사", "감탄사", "표현", "동사표현", "형용사표현", "부사표현", "문법표현", "サ변동사"];
 export const scriptOptions = ["한자", "히라가나", "가타카나", "한자+히라가나", "한자+가타카나", "혼합"];
 

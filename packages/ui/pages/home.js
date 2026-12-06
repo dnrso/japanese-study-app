@@ -109,13 +109,20 @@ export function renderHomePage({ overview, reviewOptions = [], helpers }) {
 export function renderTasksPage({ tasks, helpers }) {
   return {
     html: {
-      taskList: tasks.length ? tasks.map(task => `
-        <div class="task ${task.done ? "done" : ""}" data-task-id="${helpers.escapeHtml(task.id)}">
-          <button class="check" data-toggle-task="${helpers.escapeHtml(task.id)}" aria-label="완료 전환"></button>
-          <div><strong>${helpers.highlight(task.title)}</strong><span>${helpers.highlight(task.note)}</span></div>
+      taskList: tasks.length ? tasks.map(task => {
+        const id = helpers.escapeHtml(task.id);
+        return `
+        <div class="task ${task.done ? "done" : ""}" data-task-id="${id}">
+          <button class="check" type="button" data-toggle-task="${id}" aria-label="완료 전환"></button>
+          <div class="task-body"><strong>${helpers.highlight(task.title)}</strong>${task.note ? `<span>${helpers.highlight(task.note)}</span>` : ""}</div>
           <span class="badge ${task.done ? "green" : "red"}">${helpers.escapeHtml(task.tag)}</span>
+          <div class="task-actions">
+            <button class="icon-btn row-action-btn" type="button" data-edit-task="${id}" title="수정" aria-label="수정">${icon("pencil")}</button>
+            <button class="icon-btn row-delete-btn" type="button" data-delete-task="${id}" title="삭제" aria-label="삭제">${icon("trash")}</button>
+          </div>
         </div>
-      `).join("") : empty("오늘 할 일이 없습니다.")
+      `;
+      }).join("") : empty("오늘 할 일이 없습니다.")
     }
   };
 }

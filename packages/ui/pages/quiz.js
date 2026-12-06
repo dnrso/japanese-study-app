@@ -7,9 +7,35 @@ const SENTENCE_QUIZ_TITLES = {
   listen: "듣고 문장 고르기"
 };
 
+function clozeSentenceMarkup(cloze, answered, helpers) {
+  if (Array.isArray(cloze.segments) && cloze.segments.length) {
+    const body = cloze.segments.map(segment => {
+      const slot = answered
+        ? `<mark class="quiz-cloze-filled">${helpers.highlight(segment.match)}</mark>`
+        : `<span class="quiz-cloze-blank" aria-label="빈칸">____</span>`;
+      return `${helpers.highlight(segment.before)}${slot}`;
+    }).join("") + helpers.highlight(cloze.tail || "");
+    return body;
+  }
+  const slot = answered
+    ? `<mark class="quiz-cloze-filled">${helpers.highlight(cloze.match)}</mark>`
+    : `<span class="quiz-cloze-blank" aria-label="빈칸">____</span>`;
+  return `${helpers.highlight(cloze.before || "")}${slot}${helpers.highlight(cloze.after || "")}`;
+}
+
+function clozePromptHtml(question, currentQuiz, helpers) {
+  const { cloze, item } = question;
+  const answered = Boolean(currentQuiz.answered);
+  const speaker = answered && cloze.fullSentence ? speakerButton(cloze.fullSentence, helpers) : "";
+  const sentenceHtml = `<h3 class="quiz-cloze-sentence">${speaker}<span lang="ja">${clozeSentenceMarkup(cloze, answered, helpers)}</span></h3>`;
+  const sentenceHint = cloze.sentenceMeaning ? `<p class="quiz-cloze-hint">${helpers.highlight(cloze.sentenceMeaning)}</p>` : "";
+  const explanation = answered && item.meaning ? `<p class="quiz-cloze-meaning">${helpers.highlight(item.meaning)}</p>` : "";
+  return `${sentenceHtml}${sentenceHint}${explanation}`;
+}
+
 // Missed items are shown with the same cards the tabs use. `itemById(id)`
 // returns the CURRENT item from app state (null when it was deleted).
-export function renderWordQuizPage({ quiz, itemById = () => null, reviewOptions = [], showReviewChanges = false, helpers }) {
+export function renderWordQuizPage({ quiz, itemById = () => null, reviewOptions = [], showReviewChanges = false, hideReading = false, helpers }) {
   const panel = quizPanel({
     quiz,
     showReviewChanges,
@@ -20,10 +46,21 @@ export function renderWordQuizPage({ quiz, itemById = () => null, reviewOptions 
     itemById,
     missedListClass: "cards study-card-grid",
     missedCard: item => noteCard(item, reviewOptions, helpers, { showKind: false }),
-    promptText: question => question.answerType === "title" ? "뜻" : "일본어",
-    promptHtml: question => question.answerType === "title"
-      ? `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`
-      : `<h3>${speakerButton(question.item.title, helpers)}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${question.item.reading ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>` : ""}`
+    promptText: question => question.answerType === "title" ? "뜻" : question.answerType === "reading" ? "읽기 고르기" : "일본어",
+    promptHtml: (question, currentQuiz) => {
+      if (question.answerType === "title") {
+        return `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
+      }
+      if (question.answerType === "reading") {
+        const speaker = currentQuiz.answered ? speakerButton(question.item.title, helpers) : "";
+        const meaning = currentQuiz.answered && question.item.meaning
+          ? `<p>${helpers.highlight(question.item.meaning)}</p>`
+          : "";
+        return `<h3>${speaker}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${meaning}`;
+      }
+      const showReading = Boolean(question.item.reading) && (!hideReading || currentQuiz.answered);
+      return `<h3>${speakerButton(question.item.title, helpers)}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${showReading ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>` : ""}`;
+    }
   }, helpers);
   return {
     html: { wordQuizPanel: panel.html },
@@ -42,10 +79,22 @@ export function renderKanjiQuizPage({ quiz, itemById = () => null, reviewOptions
     itemById,
     missedListClass: "kanji-grid",
     missedCard: item => kanjiCard(item, { reviewOptions, wordsFor, wordLimit, helpers }),
-    promptText: question => question.answerType === "title" ? "뜻" : "한자",
-    promptHtml: question => question.answerType === "title"
-      ? `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`
-      : `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>`
+    promptText: question => question.answerType === "title" ? "뜻" : question.answerType === "reading" ? "한자 읽기" : "한자",
+    promptHtml: (question, currentQuiz) => {
+      if (question.answerType === "title") {
+        return `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
+      }
+      if (question.answerType === "reading") {
+        const meaning = currentQuiz.answered && question.item.meaning
+          ? `<p>${helpers.highlight(question.item.meaning)}</p>`
+          : "";
+        return `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${meaning}`;
+      }
+      const reading = currentQuiz.answered && question.item.reading
+        ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>`
+        : "";
+      return `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${reading}`;
+    }
   }, helpers);
   return {
     html: { kanjiQuizPanel: panel.html },
@@ -53,7 +102,66 @@ export function renderKanjiQuizPage({ quiz, itemById = () => null, reviewOptions
   };
 }
 
-export function renderSentenceQuizPage({ quiz, itemById = () => null, showReviewChanges = false, helpers }) {
+export function renderGrammarQuizPage({ quiz, itemById = () => null, reviewOptions = [], showReviewChanges = false, helpers }) {
+  const panel = quizPanel({
+    quiz,
+    showReviewChanges,
+    family: "grammar",
+    title: "문법 퀴즈",
+    restartKind: "grammar",
+    cumulativeLabel: "문법",
+    layout: quiz.question?.answerType === "meaning" ? "list" : "grid",
+    itemById,
+    missedListClass: "cards study-card-grid",
+    missedCard: item => noteCard(item, reviewOptions, helpers, { showKind: false }),
+    promptText: question => question.mode === "cloze" ? "문장 빈칸 채우기" : question.answerType === "title" ? "문법 설명" : "문법",
+    promptHtml: (question, currentQuiz) => {
+      if (question.mode === "cloze" && question.cloze) {
+        return clozePromptHtml(question, currentQuiz, helpers);
+      }
+      if (question.answerType === "title") {
+        return `<h3 class="quiz-prompt-meaning"><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
+      }
+      return `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>`;
+    }
+  }, helpers);
+  return {
+    html: { grammarQuizPanel: panel.html },
+    hidden: { grammarQuizPanel: panel.hidden }
+  };
+}
+
+export function renderExpressionQuizPage({ quiz, itemById = () => null, reviewOptions = [], showReviewChanges = false, hideReading = false, helpers }) {
+  const panel = quizPanel({
+    quiz,
+    showReviewChanges,
+    family: "expression",
+    title: "표현 퀴즈",
+    restartKind: "expression",
+    cumulativeLabel: "표현",
+    layout: quiz.question?.answerType === "meaning" ? "list" : "grid",
+    itemById,
+    missedListClass: "cards study-card-grid",
+    missedCard: item => noteCard(item, reviewOptions, helpers, { showKind: false }),
+    promptText: question => question.mode === "cloze" ? "문장 빈칸 채우기" : question.answerType === "title" ? "표현 뜻" : "표현",
+    promptHtml: (question, currentQuiz) => {
+      if (question.mode === "cloze" && question.cloze) {
+        return clozePromptHtml(question, currentQuiz, helpers);
+      }
+      if (question.answerType === "title") {
+        return `<h3 class="quiz-prompt-meaning"><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
+      }
+      const showReading = Boolean(question.item.reading) && (!hideReading || currentQuiz.answered);
+      return `<h3>${speakerButton(question.item.title, helpers)}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${showReading ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>` : ""}`;
+    }
+  }, helpers);
+  return {
+    html: { expressionQuizPanel: panel.html },
+    hidden: { expressionQuizPanel: panel.hidden }
+  };
+}
+
+export function renderSentenceQuizPage({ quiz, itemById = () => null, showReviewChanges = false, hideReading = false, helpers }) {
   const mode = quiz.question?.mode;
   const panel = quizPanel({
     quiz,
@@ -66,7 +174,7 @@ export function renderSentenceQuizPage({ quiz, itemById = () => null, showReview
     missedListClass: "sentence-list",
     missedCard: item => sentenceCard(item, helpers, { domId: false, open: true }),
     promptText: (question, currentQuiz) => question.mode === "listen" && !currentQuiz.answered ? "" : "일본어 문장",
-    promptHtml: (question, currentQuiz) => sentencePromptHtml(question, currentQuiz, helpers)
+    promptHtml: (question, currentQuiz) => sentencePromptHtml(question, currentQuiz, helpers, hideReading)
   }, helpers);
   return {
     html: { sentenceQuizPanel: panel.html },
@@ -74,7 +182,7 @@ export function renderSentenceQuizPage({ quiz, itemById = () => null, showReview
   };
 }
 
-function sentencePromptHtml(question, quiz, helpers) {
+function sentencePromptHtml(question, quiz, helpers, hideReading = false) {
   const { item, mode } = question;
   if (mode === "listen" && !quiz.answered) {
     return `
@@ -85,10 +193,11 @@ function sentencePromptHtml(question, quiz, helpers) {
       </div>
     `;
   }
+  const showReading = Boolean(item.reading) && (mode === "listen" || !hideReading || quiz.answered);
   const revealedMeaning = mode === "listen" ? `<p>${helpers.highlight(item.meaning)}</p>` : "";
   return `
     <h3>${speakerButton(item.title, helpers)}<span lang="ja">${helpers.highlight(item.title)}</span></h3>
-    ${item.reading ? `<p lang="ja">${helpers.highlight(item.reading)}</p>` : ""}
+    ${showReading ? `<p lang="ja">${helpers.highlight(item.reading)}</p>` : ""}
     ${revealedMeaning}
   `;
 }

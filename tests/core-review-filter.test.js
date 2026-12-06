@@ -8,8 +8,11 @@ import {
   reviewKindCounts,
   reviewQueueDueDate,
   reviewQueueProgress,
-  reviewSnapshot
+  reviewRecommendation,
+  reviewSnapshot,
+  reviewStatusText
 } from "@nihongo-study/core";
+import { kindLabels, renderReviewPage, scheduledReviewOptions } from "@nihongo-study/ui";
 
 // Minimal review-item shapes: isReviewQueueItem only cares about `review`
 // (오늘/대기) and `kind !== "source"`, and matchesSearch reads the SEARCH_FIELDS
@@ -176,6 +179,52 @@ describe("reviewQueueDueDate / reviewSnapshot", () => {
     expect(reviewSnapshot({ review: "오늘", reviewDueDate: "", reviewStep: "일주일", lastReviewedAt: "x", title: "y" }))
       .toEqual({ review: "오늘", reviewDueDate: "", reviewStep: "일주일", lastReviewedAt: "x" });
     expect(reviewSnapshot({})).toEqual({ review: "대기", reviewDueDate: "", reviewStep: "", lastReviewedAt: "" });
+  });
+});
+
+describe("reviewRecommendation & 마스터 review state", () => {
+  it("recommends the next SRS rung from carried reviewStep and 마스터 after 한달", () => {
+    expect(reviewRecommendation({ review: "대기" })).toEqual({ previousStep: "", recommendedReview: "내일" });
+    expect(reviewRecommendation({ review: "오늘" })).toEqual({ previousStep: "", recommendedReview: "내일" });
+    expect(reviewRecommendation({ review: "오늘", reviewStep: "내일" })).toEqual({ previousStep: "내일", recommendedReview: "3일 후" });
+    expect(reviewRecommendation({ review: "오늘", reviewStep: "3일 후" })).toEqual({ previousStep: "3일 후", recommendedReview: "일주일" });
+    expect(reviewRecommendation({ review: "오늘", reviewStep: "일주일" })).toEqual({ previousStep: "일주일", recommendedReview: "2주일" });
+    expect(reviewRecommendation({ review: "오늘", reviewStep: "2주일" })).toEqual({ previousStep: "2주일", recommendedReview: "한달" });
+    expect(reviewRecommendation({ review: "오늘", reviewStep: "한달" })).toEqual({ previousStep: "한달", recommendedReview: "마스터" });
+  });
+
+  it("excludes 마스터 items from reviewItems and renders plain 마스터 status text", () => {
+    const withMastered = [...items, { id: "m1", kind: "word", title: "卒業", meaning: "졸업", review: "마스터" }];
+    expect(ids(reviewItems(withMastered))).not.toContain("m1");
+    expect(reviewStatusText({ review: "마스터", reviewDueDate: "" })).toBe("마스터");
+  });
+
+  it("renderReviewPage shows previous step, highlights recommended interval, and renders 다시/마스터 buttons", () => {
+    const escapeHtml = value => String(value ?? "");
+    const patch = renderReviewPage({
+      reviewItems: [
+        { id: "r1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨", review: "오늘", reviewStep: "3일 후" },
+        { id: "r2", kind: "word", title: "卒業", reading: "そつぎょう", meaning: "졸업", review: "오늘", reviewStep: "한달" }
+      ],
+      kindFilter: "",
+      kindFilterOptions: REVIEW_KIND_FILTER_OPTIONS,
+      kindCounts: { all: 2, word: 2, grammar: 0, expression: 0, kanji: 0, sentence: 0 },
+      progress: { done: 1, remaining: 2, percent: 33 },
+      scheduledReviewOptions,
+      hideMeaning: true,
+      revealedIds: new Set(),
+      helpers: {
+        core: { groupReviewItemsByKind, reviewQueueDueDate, reviewRecommendation },
+        escapeHtml,
+        highlight: escapeHtml,
+        kindLabels
+      }
+    });
+    expect(patch.html.reviewCards).toContain("이전: <strong>3일 후</strong> → 추천: <strong>일주일</strong>");
+    expect(patch.html.reviewCards).toContain('class="review-interval-btn is-recommended" type="button" data-review-item="r1" data-review-value="일주일"');
+    expect(patch.html.reviewCards).toContain('data-review-item="r1" data-review-value="오늘"');
+    expect(patch.html.reviewCards).toContain('class="review-interval-btn review-interval-btn--master is-recommended" type="button" data-review-item="r2" data-review-value="마스터"');
+    expect(patch.html.reviewProgress).toContain("<kbd>Space</kbd>");
   });
 });
 

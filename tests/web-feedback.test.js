@@ -6,11 +6,13 @@ import { escapeHtml, renderAppShell } from "../apps/web/src/templates.js";
 import {
   createConfirmDialog,
   createItemDialog,
+  createSentenceDialog,
   createTaskDialog,
   createToastController,
   formatDeleteUndoMessage,
   itemFormFields,
   validateAndNormalizeItemInput,
+  validateAndNormalizeSentenceInput,
   validateAndNormalizeTaskInput
 } from "../apps/web/src/feedback.js";
 
@@ -90,6 +92,7 @@ describe("feedback pure helpers and validation", () => {
   it("formats concise delete undo messages across kinds", () => {
     expect(formatDeleteUndoMessage("item", "傘")).toBe("'傘' 항목을 삭제했습니다.");
     expect(formatDeleteUndoMessage("dailyEntry", "今日疲れた")).toBe("'今日疲れた' 기록을 삭제했습니다.");
+    expect(formatDeleteUndoMessage("task", "단어 복습")).toBe("'단어 복습' 할 일을 삭제했습니다.");
     expect(formatDeleteUndoMessage("note", "제목 없는 노트")).toBe("'제목 없는 노트' 노트를 삭제했습니다.");
     expect(formatDeleteUndoMessage("item", "あ".repeat(40), 10)).toBe(`'${"あ".repeat(10)}…' 항목을 삭제했습니다.`);
     expect(formatDeleteUndoMessage("note", "")).toBe("노트를 삭제했습니다.");
@@ -105,6 +108,64 @@ describe("feedback pure helpers and validation", () => {
       valid: true,
       data: { title: "단어 복습", tag: "일반", note: "10분" }
     });
+  });
+
+  it("validates and normalizes sentence edit form inputs", () => {
+    expect(validateAndNormalizeSentenceInput({ title: "  ", reading: "あ", meaning: "뜻" })).toEqual({
+      valid: false,
+      field: "title",
+      error: "일본어 원문을 입력해 주세요."
+    });
+    expect(validateAndNormalizeSentenceInput({ title: " 今日疲れた ", reading: " きょう つかれた ", meaning: " 오늘 피곤했어 " })).toEqual({
+      valid: true,
+      data: { title: "今日疲れた", reading: "きょう つかれた", meaning: "오늘 피곤했어" }
+    });
+  });
+
+  it("createSentenceDialog validates and submits updated sentence fields", async () => {
+    const titleInput = createFakeElement("input");
+    const readingInput = createFakeElement("input");
+    const meaningInput = createFakeElement("textarea");
+    const submitBtn = createFakeElement("button");
+    const form = createFakeElement("form", {
+      submitBtn,
+      elements: Object.assign([titleInput, readingInput, meaningInput], {
+        title: titleInput,
+        reading: readingInput,
+        meaning: meaningInput
+      })
+    });
+    const dialog = createFakeElement("dialog");
+    const cancelBtn = createFakeElement("button");
+    const errorEl = createFakeElement("p", { hidden: true });
+    const map = {
+      sentenceDialog: dialog,
+      sentenceDialogForm: form,
+      sentenceDialogCancel: cancelBtn,
+      sentenceDialogError: errorEl
+    };
+    const modal = createSentenceDialog({ byId: id => map[id] || null });
+    modal.bind();
+
+    const onSave = vi.fn(async () => {});
+    modal.open({ entry: { title: "元文", reading: "もとぶん", meaning: "원래 문장" }, onSave });
+    expect(dialog.open).toBe(true);
+    expect(titleInput.value).toBe("元文");
+
+    titleInput.value = "   ";
+    form.dispatchEvent({ type: "submit" });
+    await Promise.resolve();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(errorEl.hidden).toBe(false);
+    expect(titleInput.getAttribute("aria-invalid")).toBe("true");
+
+    titleInput.value = "新しい文";
+    readingInput.value = "あたらしいぶん";
+    meaningInput.value = "새 문장";
+    form.dispatchEvent({ type: "submit" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(onSave).toHaveBeenCalledWith({ title: "新しい文", reading: "あたらしいぶん", meaning: "새 문장" });
+    expect(dialog.open).toBe(false);
   });
 
   it("validates source and general item inputs in one pass", () => {

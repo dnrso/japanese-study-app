@@ -1,15 +1,24 @@
 import { empty, speakerButton } from "../components/index.js";
 import { sentenceDateLabel } from "./sentences.js";
 
-// Short button labels for the scheduled intervals (config.scheduledReviewOptions);
+// Short button labels for the review queue actions (다시, scheduled intervals, 마스터);
 // the full label and the resulting date go in the tooltip.
 const INTERVAL_SHORT_LABELS = {
+  "오늘": "다시",
   "내일": "내일",
   "3일 후": "3일",
   "일주일": "일주일",
   "2주일": "2주",
-  "한달": "한달"
+  "한달": "한달",
+  "마스터": "마스터"
 };
+
+function recommendationFor(item, helpers) {
+  if (typeof helpers.core?.reviewRecommendation === "function") {
+    return helpers.core.reviewRecommendation(item);
+  }
+  return { previousStep: "", recommendedReview: "내일" };
+}
 
 // The shell (title count, kind tab group, 뜻 가리기 checkbox, progress line,
 // list) lives in each app's markup (web: apps/web/src/templates.js); this
@@ -28,17 +37,47 @@ export function renderReviewPage({
   scheduledReviewOptions = [],
   hideMeaning = true,
   revealedIds = new Set(),
+  activeId = "",
   helpers
 }) {
   const { escapeHtml } = helpers;
   const kindLabel = kind => helpers.kindLabels[kind] || kind;
   const tab = (value, label, count, disabled) => `<button class="segmented-btn ${kindFilter === value ? "active" : ""}" type="button" data-review-kind="${escapeHtml(value)}" aria-pressed="${kindFilter === value}" ${disabled ? "disabled" : ""}>${escapeHtml(label)} <span class="review-tab-count">${count}</span></button>`;
 
-  const intervalButtons = item => scheduledReviewOptions.map(review => {
-    const dueDate = helpers.core.reviewQueueDueDate(review);
-    const title = dueDate ? `${review} · ${sentenceDateLabel(dueDate)}` : review;
-    return `<button class="review-interval-btn" type="button" data-review-item="${escapeHtml(item.id)}" data-review-value="${escapeHtml(review)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${item.title} 복습: ${title}`)}">${escapeHtml(INTERVAL_SHORT_LABELS[review] || review)}</button>`;
+  const actionValues = ["오늘", ...scheduledReviewOptions, "마스터"];
+  const orderedRows = kindFilter
+    ? reviewItems
+    : helpers.core.groupReviewItemsByKind(reviewItems).flatMap(group => group.items);
+  const resolvedActiveId = orderedRows.some(item => item.id === activeId)
+    ? activeId
+    : (orderedRows[0]?.id || "");
+
+  const intervalButtons = (item, recommendedReview) => actionValues.map((review, index) => {
+    const keyNum = index + 1;
+    let title;
+    if (review === "오늘") {
+      title = "오늘 다시 복습 (단계 초기화)";
+    } else if (review === "마스터") {
+      title = "복습 졸업 (더 이상 복습 큐에 표시되지 않음)";
+    } else {
+      const dueDate = helpers.core.reviewQueueDueDate(review);
+      title = dueDate ? `${review} · ${sentenceDateLabel(dueDate)}` : review;
+    }
+    const classes = [
+      "review-interval-btn",
+      review === "오늘" ? "review-interval-btn--again" : "",
+      review === "마스터" ? "review-interval-btn--master" : "",
+      review === recommendedReview ? "is-recommended" : ""
+    ].filter(Boolean).join(" ");
+    return `<button class="${classes}" type="button" data-review-item="${escapeHtml(item.id)}" data-review-value="${escapeHtml(review)}" title="${escapeHtml(`${title} (단축키 ${keyNum})`)}" aria-label="${escapeHtml(`${item.title} 복습: ${title}`)}"><kbd class="review-shortcut-key" aria-hidden="true">${keyNum}</kbd>${escapeHtml(INTERVAL_SHORT_LABELS[review] || review)}</button>`;
   }).join("");
+
+  const stepHint = ({ previousStep, recommendedReview }) => {
+    if (previousStep) {
+      return `<span class="review-step-hint">이전: <strong>${escapeHtml(previousStep)}</strong> → 추천: <strong>${escapeHtml(recommendedReview)}</strong></span>`;
+    }
+    return `<span class="review-step-hint">첫 복습 · 추천: <strong>${escapeHtml(recommendedReview)}</strong></span>`;
+  };
 
   const detail = item => {
     if (hideMeaning && !revealedIds.has(item.id)) {
@@ -58,17 +97,22 @@ export function renderReviewPage({
     return parts.length ? `<span class="review-meaning">${parts.join(" · ")}</span>` : "";
   };
 
-  const row = item => `
-    <div class="review-row" data-item-id="${escapeHtml(item.id)}">
+  const row = item => {
+    const recommendation = recommendationFor(item, helpers);
+    const isActive = item.id === resolvedActiveId;
+    return `
+    <div class="review-row${isActive ? " is-active" : ""}" data-item-id="${escapeHtml(item.id)}" tabindex="-1">
       <div class="review-row-main">
         <div class="review-row-text">
           <div class="review-row-title" lang="ja">${speakerButton(item.title, helpers)}<strong>${helpers.highlight(item.title)}</strong></div>
+          <div class="review-row-meta">${stepHint(recommendation)}</div>
           <div class="review-row-detail">${detail(item)}</div>
         </div>
       </div>
-      <div class="review-row-actions" role="group" aria-label="${escapeHtml(`${item.title} 복습 간격`)}">${intervalButtons(item)}</div>
+      <div class="review-row-actions" role="group" aria-label="${escapeHtml(`${item.title} 복습 간격`)}">${intervalButtons(item, recommendation.recommendedReview)}</div>
     </div>
   `;
+  };
 
   let list;
   if (reviewItems.length) {
@@ -98,7 +142,10 @@ export function renderReviewPage({
         ...kindFilterOptions.map(kind => tab(kind, kindLabel(kind), kindCounts[kind] ?? 0, !(kindCounts[kind] ?? 0) && kindFilter !== kind))
       ].join(""),
       reviewProgress: `
-        <p class="review-progress-text">오늘 ${progress.done}개 완료 · ${progress.remaining}개 남음</p>
+        <div class="review-progress-head">
+          <p class="review-progress-text">오늘 ${progress.done}개 완료 · ${progress.remaining}개 남음</p>
+          ${reviewItems.length ? `<p class="review-shortcut-hint" aria-hidden="true"><kbd>Space</kbd> 정답 · <kbd>1</kbd>–<kbd>7</kbd> 간격 · <kbd>Enter</kbd> 추천 · <kbd>S</kbd> 발음 · <kbd>Ctrl+Z</kbd> 되돌리기</p>` : ""}
+        </div>
         <div class="review-progress-bar" role="progressbar" aria-label="오늘 복습 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}"><span style="width: ${progress.percent}%"></span></div>
       `,
       reviewCards: list

@@ -198,6 +198,40 @@ export function createTodayController(ctx) {
     });
   }
 
+  function editTask(id) {
+    const task = ctx.getState().tasks.find(candidate => candidate.id === id);
+    if (!task) {
+      return;
+    }
+    ctx.taskModal.open({
+      task,
+      onSave: async ({ title, tag, note }) => {
+        ctx.setState(await ctx.store.updateTask(task.id, { title, tag, note }, ctx.getSelectedDate()));
+        invalidate(["home"]);
+        ctx.toast.show(`'${title}' 할 일을 수정했습니다.`, { tone: "success" });
+      },
+      onDelete: target => deleteTask(target.id)
+    });
+  }
+
+  async function deleteTask(id) {
+    const task = ctx.getState().tasks.find(candidate => candidate.id === id);
+    if (!task) {
+      return false;
+    }
+    ctx.setState(await ctx.store.deleteTask(task.id, ctx.getSelectedDate()));
+    invalidate(["home"]);
+    ctx.showDeleteUndoToast({
+      kind: "task",
+      label: task.title,
+      onUndo: async () => {
+        ctx.setState(await ctx.store.restoreTask(task.id, ctx.getSelectedDate()));
+        invalidate(["home"]);
+      }
+    });
+    return true;
+  }
+
   async function toggleTask(id) {
     const task = ctx.getState().tasks.find(candidate => candidate.id === id);
     if (!task) {
@@ -276,6 +310,7 @@ export function createTodayController(ctx) {
     }
 
     const selectedDate = ctx.getSelectedDate();
+    const blockCount = Math.max(1, core.splitSentenceBlocks(rawText).length);
     let nextState = await ctx.store.addDailyEntry({
       studyDate: selectedDate,
       kind: "sentence",
@@ -283,7 +318,7 @@ export function createTodayController(ctx) {
     });
     nextState = await ctx.store.saveStudyLog({
       studyDate: selectedDate,
-      minutes: Math.min(90, Number(nextState.studyLog.minutes || 0) + 10),
+      minutes: Math.min(90, Number(nextState.studyLog.minutes || 0) + 10 * blockCount),
       summary: nextState.studyLog.summary || "오늘 추가한 문장을 복습하세요.",
       note: nextState.studyLog.note || ""
     });
@@ -291,6 +326,9 @@ export function createTodayController(ctx) {
     input.value = "";
     if (!aiSentenceAnalysisEnabled) {
       setAiSentenceAnalysisStatus("");
+    }
+    if (blockCount > 1) {
+      ctx.toast.show(`${blockCount}개 문장을 저장했습니다.`, { tone: "success" });
     }
     invalidate(DAILY_MUTATION_PAGES);
   }
@@ -344,6 +382,22 @@ export function createTodayController(ctx) {
       return;
     }
     await registerEntries(targets.map(entry => entry.id));
+  }
+
+  function editDailyEntry(id) {
+    const state = ctx.getState();
+    const entry = (state.allDailyEntries || state.dailyEntries).find(candidate => candidate.id === id);
+    if (!entry || !ctx.sentenceModal) {
+      return;
+    }
+    ctx.sentenceModal.open({
+      entry,
+      onSave: async ({ title, reading, meaning }) => {
+        ctx.setState(await ctx.store.updateDailyEntry(entry.id, { title, reading, meaning }, ctx.getSelectedDate()));
+        invalidate(DAILY_MUTATION_PAGES);
+        ctx.toast.show("문장을 수정했습니다.", { tone: "success" });
+      }
+    });
   }
 
   async function deleteDailyEntry(id) {
@@ -446,11 +500,14 @@ export function createTodayController(ctx) {
     moveCalendarMonth,
     renderLearnedSections,
     addTask,
+    editTask,
+    deleteTask,
     toggleTask,
     addDailyEntryFromInput,
     addManualEntryFromInput,
     registerLearnedEntries,
     registerEntries,
+    editDailyEntry,
     deleteDailyEntry,
     bindEvents
   };

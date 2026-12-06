@@ -458,6 +458,13 @@
   gap: 5px;
 }
 
+.daily-entry-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
 .daily-sentence-title {
   margin: 0;
   padding: 12px 0;
@@ -1156,11 +1163,36 @@ mark {
   margin-bottom: 14px;
 }
 
+.review-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 6px;
+}
+
 .review-progress-text {
-  margin: 0 0 6px;
+  margin: 0;
   color: var(--muted-strong);
   font-size: 13px;
   font-weight: 750;
+}
+
+.review-shortcut-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.review-shortcut-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-soft);
+  font: inherit;
+  font-weight: 800;
 }
 
 .review-progress-bar {
@@ -1205,11 +1237,27 @@ mark {
   gap: 16px;
   min-height: 56px;
   padding: 8px 10px;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 .review-row:hover {
   background: var(--surface-soft);
+}
+
+.review-row.is-active {
+  border-left-color: var(--accent);
+  background: var(--surface-soft);
+}
+
+.review-row:focus {
+  outline: none;
+}
+
+.review-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .review-row-main {
@@ -1247,6 +1295,22 @@ mark {
   overflow-wrap: anywhere;
 }
 
+.review-row-meta {
+  margin: 2px 0 3px;
+}
+
+.review-step-hint {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.review-step-hint strong {
+  color: var(--accent-deep);
+  font-weight: 850;
+}
+
 .review-row-detail {
   display: grid;
   font-size: 13px;
@@ -1277,12 +1341,17 @@ mark {
 .review-row-actions {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
 }
 
 .review-interval-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 30px;
-  padding: 4px 10px;
+  padding: 4px 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
@@ -1292,10 +1361,49 @@ mark {
   white-space: nowrap;
 }
 
+.review-shortcut-key {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 850;
+  line-height: 1;
+}
+
 .review-interval-btn:hover {
   border-color: rgba(63, 129, 98, 0.45);
   background: var(--accent-soft);
   color: var(--accent-deep);
+}
+
+.review-interval-btn.is-recommended {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.review-interval-btn.is-recommended .review-shortcut-key {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.review-interval-btn--again:hover {
+  border-color: rgba(198, 81, 73, 0.45);
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.review-interval-btn--master {
+  border-style: dashed;
+}
+
+.review-interval-btn--master.is-recommended {
+  border-style: solid;
 }
 
 /* 원본 문장 링크로 이동해 온 카드를 잠깐 강조한다. */
