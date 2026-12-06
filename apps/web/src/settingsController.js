@@ -72,6 +72,7 @@ export function createSettingsController(ctx) {
   let quizQuestionFontSize = initialQuizSettings.questionFontSize;
   let quizReflectInReview = initialQuizSettings.reflectInReview;
   let quizSessionSize = initialQuizSettings.sessionSize;
+  let quizHideReading = initialQuizSettings.hideReading;
 
   function saveListPageSizeOverrides() {
     try {
@@ -94,7 +95,8 @@ export function createSettingsController(ctx) {
       storage?.setItem(QUIZ_SETTINGS_STORAGE_KEY, JSON.stringify({
         questionFontSize: quizQuestionFontSize,
         reflectInReview: quizReflectInReview,
-        sessionSize: quizSessionSize
+        sessionSize: quizSessionSize,
+        hideReading: quizHideReading
       }));
     } catch {
       // Ignore write failures.
@@ -137,6 +139,20 @@ export function createSettingsController(ctx) {
     if (checkbox) {
       checkbox.checked = quizReflectInReview;
     }
+    const hideReadingCheckbox = ctx.byId("quizHideReadingCheckbox");
+    if (hideReadingCheckbox) {
+      hideReadingCheckbox.checked = quizHideReading;
+    }
+  }
+
+  function setQuizHideReading(value) {
+    quizHideReading = Boolean(value);
+    saveQuizSettings();
+    const hideReadingCheckbox = ctx.byId("quizHideReadingCheckbox");
+    if (hideReadingCheckbox) {
+      hideReadingCheckbox.checked = quizHideReading;
+    }
+    ctx.markDirtyAndFlushIfActive("quiz", "settings");
   }
 
   function renderListPageSizeSettings() {
@@ -174,6 +190,11 @@ export function createSettingsController(ctx) {
       flashSaved(event.target);
     });
 
+    ctx.byId("quizHideReadingCheckbox")?.addEventListener("change", event => {
+      setQuizHideReading(event.target.checked);
+      flashSaved(event.target);
+    });
+
     documentRef?.querySelectorAll?.("[data-list-page-size-view]")?.forEach(select => {
       select.addEventListener("change", event => {
         const view = event.target.dataset.listPageSizeView;
@@ -203,6 +224,8 @@ export function createSettingsController(ctx) {
     getQuizQuestionFontSize: () => quizQuestionFontSize,
     getQuizReflectInReview: () => quizReflectInReview,
     getQuizSessionSize: () => quizSessionSize,
+    getQuizHideReading: () => quizHideReading,
+    setQuizHideReading,
     applyQuizQuestionFontSize,
     renderQuizSettings,
     renderListPageSizeSettings,

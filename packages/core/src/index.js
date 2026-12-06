@@ -1,7 +1,15 @@
 // Single definition of the SRS intervals lives in packages/storage-core, which
 // the storage adapter also reads, so the review queue's due-date arithmetic
 // can never drift from the intervals the adapter actually persists.
-import { addDays, dateKey, isWeakItem, weakItems, reviewIntervals as REVIEW_QUEUE_INTERVALS } from "@nihongo-study/storage-core";
+import {
+  addDays,
+  dateKey,
+  isWeakItem,
+  MASTERED_REVIEW,
+  splitSentenceBlocks,
+  weakItems,
+  reviewIntervals as REVIEW_QUEUE_INTERVALS
+} from "@nihongo-study/storage-core";
 
 export * from "./merge.js";
 export * from "./notes.js";
@@ -9,7 +17,7 @@ export * from "./noteQuiz.js";
 export * from "./wordInfo.js";
 // Weak-item stats (recordQuizStat / isWeakItem / weakItems) live in storage-core
 // so the storage adapter can write them; re-exported here for the app and tests.
-export { WEAK_ITEM_CORRECT_STREAK, recordQuizStat, isWeakItem, weakItems } from "@nihongo-study/storage-core";
+export { MASTERED_REVIEW, WEAK_ITEM_CORRECT_STREAK, recordQuizStat, isWeakItem, splitSentenceBlocks, weakItems } from "@nihongo-study/storage-core";
 
 // Display-only copy of the AI 문장 분석 usage limits, for the client to show
 // alongside the AI checkbox (see apps/web/src/main.js). The limits are
@@ -61,7 +69,7 @@ function extractSentenceHeadingLine(line) {
   return withoutHash;
 }
 
-export function diagnoseSentenceBlockStructure(rawText) {
+function diagnoseSingleSentenceBlock(rawText) {
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map(line => line.trim())
@@ -81,6 +89,20 @@ export function diagnoseSentenceBlockStructure(rawText) {
     missing.push("해석");
   }
   return { valid: missing.length === 0, missing };
+}
+
+export function diagnoseSentenceBlockStructure(rawText) {
+  const blocks = splitSentenceBlocks(rawText);
+  if (blocks.length <= 1) {
+    return diagnoseSingleSentenceBlock(blocks[0] ?? rawText);
+  }
+  for (const block of blocks) {
+    const diagnosis = diagnoseSingleSentenceBlock(block);
+    if (!diagnosis.valid) {
+      return diagnosis;
+    }
+  }
+  return { valid: true, missing: [] };
 }
 
 export function hasValidSentenceBlockStructure(rawText) {
@@ -103,13 +125,14 @@ export function looksLikeSentenceBlockAttempt(rawText) {
   return lines.some(line => line.startsWith("#") || line.startsWith("읽기") || line.startsWith("해석"));
 }
 
-// 퀴즈 설정(문제 글자 크기, 퀴즈 결과의 복습 일정 반영 여부, 퀴즈 문제 수)을 localStorage에서
-// 읽은 원시 값(JSON 문자열 또는 이미 파싱된 객체)으로부터 검증해 복원한다.
-// 알 수 없거나 깨진 값은 필드별로 기본값(32px, 켬, 10문제)으로 돌아간다.
+// 퀴즈 설정(문제 글자 크기, 퀴즈 결과의 복습 일정 반영 여부, 퀴즈 문제 수, 문제에서 읽기 숨김)을
+// localStorage에서 읽은 원시 값(JSON 문자열 또는 이미 파싱된 객체)으로부터 검증해 복원한다.
+// 알 수 없거나 깨진 값은 필드별로 기본값(32px, 켬, 10문제, 끔)으로 돌아간다.
 export const DEFAULT_QUIZ_SETTINGS = Object.freeze({
   questionFontSize: 32,
   reflectInReview: true,
-  sessionSize: 10
+  sessionSize: 10,
+  hideReading: false
 });
 
 export const QUIZ_SESSION_SIZE_MIN = 5;
@@ -145,7 +168,10 @@ export function resolveQuizSettings(raw) {
     reflectInReview: typeof parsed.reflectInReview === "boolean"
       ? parsed.reflectInReview
       : DEFAULT_QUIZ_SETTINGS.reflectInReview,
-    sessionSize: clampQuizSessionSize(parsed.sessionSize)
+    sessionSize: clampQuizSessionSize(parsed.sessionSize),
+    hideReading: typeof parsed.hideReading === "boolean"
+      ? parsed.hideReading
+      : DEFAULT_QUIZ_SETTINGS.hideReading
   };
 }
 
@@ -182,9 +208,27 @@ export function quizReviewOutcome(item, correct, { today = dateKey(new Date()) }
   return { action: "advance", review: ladder[Math.min(step + 1, ladder.length - 1)] };
 }
 
+// Previous SRS step and next recommended interval for the review queue UI.
+// Uses the carried `reviewStep` when promoteDueReviews already flipped `review`
+// to "오늘"; once an item completes "한달", recommends "마스터" (graduation).
+export function reviewRecommendation(item = {}) {
+  const ladder = Object.keys(REVIEW_QUEUE_INTERVALS);
+  const review = item?.review || "대기";
+  const directStep = ladder.indexOf(review);
+  const carriedStep = review === "오늘" ? ladder.indexOf(item?.reviewStep || "") : -1;
+  const step = directStep >= 0 ? directStep : carriedStep;
+  if (step < 0) {
+    return { previousStep: "", recommendedReview: ladder[0] };
+  }
+  if (step >= ladder.length - 1) {
+    return { previousStep: ladder[step], recommendedReview: MASTERED_REVIEW };
+  }
+  return { previousStep: ladder[step], recommendedReview: ladder[step + 1] };
+}
+
 export function reviewStatusText(item) {
   const review = item.review || "대기";
-  if (item.reviewDueDate && !["오늘", "대기"].includes(review)) {
+  if (item.reviewDueDate && !["오늘", "대기", MASTERED_REVIEW].includes(review)) {
     return `${review} (${item.reviewDueDate})`;
   }
   return review;
@@ -441,8 +485,105 @@ export function sentenceQuizPlanCandidates({ items = [], entries = [] } = {}) {
   });
 }
 
-export function quizCandidates(items = [], kind) {
-  return items.filter(item => item.kind === kind && item.title && item.meaning);
+export function isReadingQuizMode(mode) {
+  return mode === "jpToReading" || mode === "kanjiToReading";
+}
+
+export function readingQuizCandidates(items = [], kind) {
+  return items.filter(item => {
+    if (item.kind !== kind || !item.title || !item.reading) {
+      return false;
+    }
+    const title = String(item.title).trim();
+    const reading = String(item.reading).trim();
+    if (!title || !reading) {
+      return false;
+    }
+    // Kana-only words read identically to their title and would make a reading quiz trivial.
+    return kind === "word" ? reading !== title : true;
+  });
+}
+
+// Builds a fill-in-the-blank (Cloze) prompt for a grammar or expression card
+// from its linked source sentences. Strips leading/trailing 〜/~ and supports
+// split patterns like 〜から〜まで. Returns null when no linked sentence matches.
+export function buildClozeForItem(item, entries = []) {
+  if (!item || !item.title) {
+    return null;
+  }
+  const sources = uniqueSourceSentences(item.sourceSentences || []);
+  if (!sources.length) {
+    return null;
+  }
+  const needle = String(item.title || "").replace(/^[\s〜~]+|[\s〜~]+$/g, "").trim();
+  if (!needle) {
+    return null;
+  }
+  const entryById = new Map((entries || []).map(entry => [entry.id, entry]));
+  const parts = needle.split(/[〜~]+/).map(part => part.trim()).filter(Boolean);
+
+  for (const source of sources) {
+    const resolved = entryById.get(source.id) || source;
+    const fullSentence = String(resolved.title || source.title || "").trim();
+    if (!fullSentence) {
+      continue;
+    }
+    if (parts.length === 1) {
+      const at = fullSentence.indexOf(parts[0]);
+      if (at >= 0) {
+        const before = fullSentence.slice(0, at);
+        const after = fullSentence.slice(at + parts[0].length);
+        return {
+          sentenceId: resolved.id || source.id || "",
+          fullSentence,
+          before,
+          match: parts[0],
+          after,
+          blanked: `${before}____${after}`,
+          sentenceReading: String(resolved.reading || "").trim(),
+          sentenceMeaning: String(resolved.meaning || "").trim()
+        };
+      }
+    } else if (parts.length > 1) {
+      let cursor = 0;
+      const segments = [];
+      let matchedAll = true;
+      for (const part of parts) {
+        const at = fullSentence.indexOf(part, cursor);
+        if (at < 0) {
+          matchedAll = false;
+          break;
+        }
+        segments.push({ before: fullSentence.slice(cursor, at), match: part });
+        cursor = at + part.length;
+      }
+      if (matchedAll) {
+        const tail = fullSentence.slice(cursor);
+        const blanked = segments.map(segment => `${segment.before}____`).join("") + tail;
+        return {
+          sentenceId: resolved.id || source.id || "",
+          fullSentence,
+          segments,
+          tail,
+          blanked,
+          sentenceReading: String(resolved.reading || "").trim(),
+          sentenceMeaning: String(resolved.meaning || "").trim()
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function quizCandidates(items = [], kind, { mode = "", entries = [] } = {}) {
+  if (isReadingQuizMode(mode)) {
+    return readingQuizCandidates(items, kind);
+  }
+  const base = items.filter(item => item.kind === kind && item.title && item.meaning);
+  if ((kind === "grammar" || kind === "expression") && mode === "cloze") {
+    return base.filter(item => Boolean(buildClozeForItem(item, entries)));
+  }
+  return base;
 }
 
 export function sentenceQuizCandidates(entries = []) {
@@ -450,44 +591,55 @@ export function sentenceQuizCandidates(entries = []) {
 }
 
 // Ids a weak-only quiz may ASK about (the wrong-answer choices still come from
-// the full pool). word/kanji: weak items that are quiz candidates. sentence-*:
-// the pool entries whose title matches a weak registered `sentence` item (the
-// same title mapping the sentence quiz uses to apply answers).
-export function weakQuizQuestionIds({ items = [], entries = [], quizKind } = {}) {
+// the full pool). word/kanji/grammar/expression: weak items that are quiz
+// candidates. sentence-*: the pool entries whose title matches a weak
+// registered `sentence` item (the same title mapping the sentence quiz uses to
+// apply answers).
+export function weakQuizQuestionIds({ items = [], entries = [], quizKind, mode = "" } = {}) {
   if (quizKind === "sentence-meaning" || quizKind === "sentence-listen") {
     const weakTitles = new Set(weakItems(items, "sentence").map(item => item.title));
     return sentenceQuizCandidates(entries).filter(entry => weakTitles.has(entry.title)).map(entry => entry.id);
   }
-  return weakItems(quizCandidates(items, quizKind), quizKind).map(item => item.id);
+  return weakItems(quizCandidates(items, quizKind, { mode, entries }), quizKind).map(item => item.id);
 }
 
-// Weak counts for the quiz-selection summary (단어 N · 한자 M · 문장 K).
+// Weak counts for the quiz-selection summary.
 export function weakQuizCounts({ items = [], entries = [] } = {}) {
   return {
     word: weakQuizQuestionIds({ items, entries, quizKind: "word" }).length,
     kanji: weakQuizQuestionIds({ items, entries, quizKind: "kanji" }).length,
+    grammar: weakQuizQuestionIds({ items, entries, quizKind: "grammar" }).length,
+    expression: weakQuizQuestionIds({ items, entries, quizKind: "expression" }).length,
     sentence: weakQuizQuestionIds({ items, entries, quizKind: "sentence-meaning" }).length
   };
 }
 
 // Pool size and startability for one selection-screen card. `quizKind` is
-// word | kanji | sentence-meaning | sentence-listen; `mode` is the word/kanji
-// radio value (random needs both directions to be answerable). With
-// `onlyWeak`, the card is also unavailable (reason "weak") when no weak item
-// of that kind can be asked; `questionCount` is how many questions may be
-// asked (the whole pool, or the weak ids) and sizes the session.
-// `questionIds` (null = unrestricted) narrows what may be asked to a scope
-// such as a note's cards; the pool rules above still use the whole pool. When
-// no candidate is in that scope at all, the reason is "scope".
+// word | kanji | grammar | expression | sentence-meaning | sentence-listen;
+// `mode` is the card's radio value (random/auto needs both directions to be
+// answerable). With `onlyWeak`, the card is also unavailable (reason "weak")
+// when no weak item of that kind can be asked; `questionCount` is how many
+// questions may be asked and sizes the session. `questionIds` (null =
+// unrestricted) narrows what may be asked to a scope such as a note's cards.
 export function quizAvailability({ items = [], entries = [], quizKind, mode = "random", onlyWeak = false, questionIds = null } = {}) {
   const isSentence = quizKind === "sentence-meaning" || quizKind === "sentence-listen";
-  const candidates = isSentence ? sentenceQuizCandidates(entries) : quizCandidates(items, quizKind);
+  const isReading = !isSentence && isReadingQuizMode(mode);
+  const isClozeOnly = (quizKind === "grammar" || quizKind === "expression") && mode === "cloze";
+  const candidates = isSentence
+    ? sentenceQuizCandidates(entries)
+    : isReading
+      ? readingQuizCandidates(items, quizKind)
+      : quizCandidates(items, quizKind);
   let answerTypes;
   if (quizKind === "sentence-meaning") {
     answerTypes = ["meaning"];
   } else if (quizKind === "sentence-listen") {
     answerTypes = ["title"];
-  } else if (mode === "random") {
+  } else if (isReading) {
+    answerTypes = ["reading"];
+  } else if (isClozeOnly) {
+    answerTypes = ["title"];
+  } else if (mode === "random" || mode === "auto") {
     answerTypes = ["title", "meaning"];
   } else {
     answerTypes = [mode === "meaningToJp" || mode === "meaningToKanji" ? "title" : "meaning"];
@@ -497,9 +649,16 @@ export function quizAvailability({ items = [], entries = [], quizKind, mode = "r
   const poolStartable = poolSize >= QUIZ_MIN_CANDIDATES && distinct >= QUIZ_MIN_CANDIDATES;
   const scope = Array.isArray(questionIds) ? new Set(questionIds) : null;
   const inScope = id => !scope || scope.has(id);
-  const askable = onlyWeak ? weakQuizQuestionIds({ items, entries, quizKind }) : candidates.map(item => item.id);
+  const clozeIds = isClozeOnly
+    ? new Set(candidates.filter(item => Boolean(buildClozeForItem(item, entries))).map(item => item.id))
+    : null;
+  const askableBase = onlyWeak
+    ? weakQuizQuestionIds({ items, entries, quizKind, mode: isReading ? mode : "" })
+    : candidates.map(item => item.id);
+  const askable = clozeIds ? askableBase.filter(id => clozeIds.has(id)) : askableBase;
   const questionCount = askable.filter(inScope).length;
   const scopeEmpty = Boolean(scope) && !candidates.some(item => scope.has(item.id));
+  const clozeEmpty = Boolean(clozeIds) && !candidates.some(item => inScope(item.id) && clozeIds.has(item.id));
   const canStart = poolStartable && questionCount > 0;
   return {
     poolSize,
@@ -507,7 +666,17 @@ export function quizAvailability({ items = [], entries = [], quizKind, mode = "r
     required: QUIZ_MIN_CANDIDATES,
     questionCount,
     canStart,
-    reason: canStart ? "" : poolSize < QUIZ_MIN_CANDIDATES ? "count" : distinct < QUIZ_MIN_CANDIDATES ? "distinct" : scopeEmpty ? "scope" : "weak"
+    reason: canStart
+      ? ""
+      : poolSize < QUIZ_MIN_CANDIDATES
+        ? "count"
+        : distinct < QUIZ_MIN_CANDIDATES
+          ? "distinct"
+          : scopeEmpty
+            ? "scope"
+            : clozeEmpty
+              ? "cloze"
+              : "weak"
   };
 }
 
@@ -518,8 +687,11 @@ export function createQuizSession(poolSize, size = QUIZ_SESSION_SIZE) {
 }
 
 export function quizMissedEntry(question, selectedAnswer = "") {
-  const { item, answerType, mode } = question;
+  const { item, answerType, mode, cloze } = question;
   const base = { id: item.id, item, selectedAnswer: String(selectedAnswer || "") };
+  if (mode === "cloze" && cloze) {
+    return { ...base, prompt: cloze.blanked, answer: question.correctAnswer };
+  }
   if (mode === "listen") {
     return { ...base, prompt: item.title, answer: item.meaning };
   }
@@ -559,6 +731,7 @@ export function advanceQuizSession(session) {
 
 export function buildQuizQuestion({
   items = [],
+  entries = [],
   kind,
   mode = "random",
   forwardMode,
@@ -568,26 +741,57 @@ export function buildQuizQuestion({
   questionIds = null,
   itemId = ""
 }) {
-  const candidates = quizCandidates(items, kind);
-  const resolvedMode = mode === "random" ? randomItem([forwardMode, reverseMode], random) : mode;
-  const answerType = resolvedMode === reverseMode ? "title" : "meaning";
-  const uniqueAnswers = [...new Set(candidates.map(item => item[answerType]))];
-  if (candidates.length < 4 || uniqueAnswers.length < 4) {
+  const isReading = isReadingQuizMode(mode);
+  const isClozeKind = kind === "grammar" || kind === "expression";
+  const isClozeMode = isClozeKind && (mode === "cloze" || mode === "auto");
+  const candidates = isReading ? readingQuizCandidates(items, kind) : quizCandidates(items, kind);
+  if (candidates.length < 4) {
     return null;
   }
 
-  // `questionIds` (optional) restricts which items may be ASKED (weak-only
-  // quiz); the choices still come from every candidate. `itemId` (the planned
-  // item, see planQuizQuestionIds) is asked exactly when it is still an unseen
-  // askable candidate; otherwise a random unseen askable item is used (any
-  // askable item once all were seen).
-  const askableCandidates = questionIds ? candidates.filter(item => questionIds.includes(item.id)) : candidates;
+  // `questionIds` (optional) restricts which items may be ASKED (weak-only /
+  // note-scoped / missed-retry); the choices still come from every candidate.
+  let askableCandidates = questionIds ? candidates.filter(item => questionIds.includes(item.id)) : candidates;
+  if (isClozeKind && mode === "cloze") {
+    askableCandidates = askableCandidates.filter(item => Boolean(buildClozeForItem(item, entries)));
+  }
   if (!askableCandidates.length) {
     return null;
   }
+
   const fresh = askableCandidates.filter(item => !excludeIds.includes(item.id));
   const askable = fresh.length ? fresh : askableCandidates;
   const item = (itemId && fresh.find(candidate => candidate.id === itemId)) || randomItem(askable, random);
+
+  let resolvedMode;
+  let answerType;
+  let cloze = null;
+  if (isReading) {
+    resolvedMode = mode;
+    answerType = "reading";
+  } else if (isClozeMode) {
+    const candidateCloze = buildClozeForItem(item, entries);
+    const titleChoices = [...new Set(candidates.map(candidate => candidate.title))];
+    if (candidateCloze && titleChoices.length >= 4) {
+      resolvedMode = "cloze";
+      answerType = "title";
+      cloze = candidateCloze;
+    } else if (mode === "cloze") {
+      return null;
+    } else {
+      resolvedMode = forwardMode || "jpToMeaning";
+      answerType = "meaning";
+    }
+  } else {
+    resolvedMode = mode === "random" ? randomItem([forwardMode, reverseMode], random) : mode;
+    answerType = resolvedMode === reverseMode ? "title" : "meaning";
+  }
+
+  const uniqueAnswers = [...new Set(candidates.map(candidate => candidate[answerType]))];
+  if (uniqueAnswers.length < 4) {
+    return null;
+  }
+
   const correctAnswer = item[answerType];
   const distractors = shuffle(candidates.filter(candidate => candidate.id !== item.id && candidate[answerType] !== correctAnswer), random)
     .map(candidate => candidate[answerType])
@@ -604,7 +808,8 @@ export function buildQuizQuestion({
     mode: resolvedMode,
     answerType,
     correctAnswer,
-    choices: shuffle([correctAnswer, ...distractors], random)
+    choices: shuffle([correctAnswer, ...distractors], random),
+    ...(cloze ? { cloze } : {})
   };
 }
 

@@ -109,7 +109,7 @@ const adapter = {
 describe("storage contract", () => {
   it("storageMethodNames stays derived from storageContract", () => {
     expect(storageMethodNames).toEqual(storageContract.map(entry => entry.name));
-    expect(storageMethodNames).toHaveLength(27);
+    expect(storageMethodNames).toHaveLength(31);
     expect(new Set(storageMethodNames).size).toBe(storageMethodNames.length);
   });
 
@@ -472,6 +472,64 @@ describe("storage conformance: storage-idb", () => {
     expect(untouched.lastReviewedAt).toBe("");
   });
 
+  it("completeReview() accepts 마스터 (clears due date & step, leaves queue) and restoreItemReview() undoes it", async () => {
+    const store = await freshStore();
+    const created = await store.upsertItem({ kind: "word", title: "졸업단어", meaning: "graduated", review: "한달", reviewDueDate: "2020-01-01" });
+    const item = byTitle(created.items, "졸업단어");
+    expect(item.review).toBe("오늘");
+    expect(item.reviewStep).toBe("한달");
+    const snap = reviewSnapshot(item);
+
+    const mastered = await store.completeReview([{ id: item.id, review: "마스터" }], studyDate);
+    const done = byTitle(mastered.items, "졸업단어");
+    expect(done.review).toBe("마스터");
+    expect(done.reviewDueDate).toBe("");
+    expect(done.reviewStep).toBe("");
+    expect(done.lastReviewedAt).toBeTruthy();
+
+    const undone = await store.restoreItemReview(item.id, snap, studyDate);
+    expect(byTitle(undone.items, "졸업단어")).toMatchObject({ review: "오늘", reviewStep: "한달", reviewDueDate: "" });
+  });
+
+  it("submitWordQuizAnswer() supports grammar/expression kinds and reading answerType", async () => {
+    const store = await freshStore();
+    const s1 = await store.upsertItem({ kind: "word", title: "天気", reading: "てんき", meaning: "날씨" });
+    const word = byTitle(s1.items, "天気");
+    const readingRes = await store.submitWordQuizAnswer({
+      itemId: word.id,
+      quizKind: "word",
+      answerType: "reading",
+      selectedAnswer: "てんき",
+      studyDate
+    });
+    expect(readingRes.result.correct).toBe(true);
+    expect(readingRes.result.correctAnswer).toBe("てんき");
+
+    const s2 = await store.upsertItem({ kind: "grammar", title: "〜てしまう", meaning: "완료·후회" });
+    const grammar = byTitle(s2.items, "〜てしまう");
+    const grammarRes = await store.submitWordQuizAnswer({
+      itemId: grammar.id,
+      quizKind: "grammar",
+      answerType: "title",
+      selectedAnswer: "〜てしまう",
+      studyDate
+    });
+    expect(grammarRes.result.correct).toBe(true);
+    expect(byTitle(grammarRes.state.items, "〜てしまう").quizCorrectCount).toBe(1);
+
+    const s3 = await store.upsertItem({ kind: "expression", title: "お疲れ様です", reading: "おつかれさまです", meaning: "수고하셨습니다" });
+    const expr = byTitle(s3.items, "お疲れ様です");
+    const exprRes = await store.submitWordQuizAnswer({
+      itemId: expr.id,
+      quizKind: "expression",
+      answerType: "meaning",
+      selectedAnswer: "틀림",
+      studyDate
+    });
+    expect(exprRes.result.correct).toBe(false);
+    expect(byTitle(exprRes.state.items, "お疲れ様です").quizWrongCount).toBe(1);
+  });
+
   it("promotes items whose due date has passed to 오늘 on the next read while preserving reviewStep", async () => {
     const store = await freshStore();
     const state = await store.upsertItem({
@@ -664,7 +722,7 @@ describe("storage conformance: storage-idb", () => {
     expect(overwritten.studyDays).toHaveLength(2);
   });
 
-  it("addTask()/updateTaskDone() round-trip the task and tolerate unknown ids", async () => {
+  it("addTask()/updateTask()/updateTaskDone()/deleteTask()/restoreTask() round-trip the task", async () => {
     const store = await freshStore();
     const created = await store.addTask({ title: "복습하기", note: "메모", tag: "일반", done: false, studyDate });
     const task = created.tasks.find(candidate => candidate.title === "복습하기");
@@ -673,11 +731,94 @@ describe("storage conformance: storage-idb", () => {
     expect(task.tag).toBe("일반");
     expect(task.done).toBe(false);
 
+    const updated = await store.updateTask(task.id, { title: "단어 20개 복습", tag: "단어", note: "수정 메모" }, studyDate);
+    expect(updated.tasks.find(candidate => candidate.id === task.id)).toMatchObject({
+      title: "단어 20개 복습",
+      tag: "단어",
+      note: "수정 메모",
+      done: false
+    });
+
     const done = await store.updateTaskDone(task.id, true, studyDate);
     expect(done.tasks.find(candidate => candidate.id === task.id).done).toBe(true);
     const undone = await store.updateTaskDone(task.id, false, studyDate);
     expect(undone.tasks.find(candidate => candidate.id === task.id).done).toBe(false);
+
+    const deleted = await store.deleteTask(task.id, studyDate);
+    expect(deleted.tasks.some(candidate => candidate.id === task.id)).toBe(false);
+    const exported = await store.exportData();
+    expect(exported.data.tasks.find(candidate => candidate.id === task.id).deletedAt).toBeTruthy();
+
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const restored = await store.restoreTask(task.id, studyDate);
+    expect(restored.tasks.find(candidate => candidate.id === task.id)).toMatchObject({
+      title: "단어 20개 복습",
+      tag: "단어",
+      deletedAt: null
+    });
+
+    expect(await caught(() => store.updateTask("nope", { title: "x" }, studyDate))).toBeNull();
     expect(await caught(() => store.updateTaskDone("nope", true, studyDate))).toBeNull();
+    expect(await caught(() => store.deleteTask("nope", studyDate))).toBeNull();
+    expect(await caught(() => store.restoreTask("nope", studyDate))).toBeNull();
+  });
+
+  it("addDailyEntry() saves multiple sentence blocks and links shared words to both sentences", async () => {
+    const store = await freshStore();
+    const multiRaw = [
+      "# 今日はいい天気です",
+      "읽기 きょうは いいてんきです",
+      "해석 오늘은 좋은 날씨입니다",
+      "단어장",
+      "`天気` (てんき) 날씨 | 한자=天 (하늘 천), 気 (기운 기) | 품사=명사 | 문자=한자",
+      "",
+      "# 明日も天気だといいね",
+      "읽기 あしたも てんきだと いいね",
+      "해석 내일도 날씨가 좋으면 좋겠네",
+      "단어장",
+      "`天気` (てんき) 날씨 | 품사=명사 | 문자=한자",
+      "`明日` (あした) 내일 | 품사=명사 | 문자=한자"
+    ].join("\n");
+
+    const state = await store.addDailyEntry({ studyDate, kind: "sentence", rawText: multiRaw });
+    const sentences = state.dailyEntries.filter(entry => entry.kind === "sentence");
+    expect(sentences.map(entry => entry.title)).toEqual([
+      "今日はいい天気です",
+      "明日も天気だといいね"
+    ]);
+    const words = state.dailyEntries.filter(entry => entry.kind === "word");
+    const tenki = words.find(entry => entry.title === "天気");
+    expect(tenki).toBeTruthy();
+    expect(tenki.sourceSentences).toHaveLength(2);
+    expect(words.some(entry => entry.title === "明日")).toBe(true);
+  });
+
+  it("updateDailyEntry() updates sentence fields and syncs matching registered sentence item & child sources", async () => {
+    const { store, sentence, child } = await storeWithSentence();
+    await store.registerDailyEntries([sentence.id, child("word").id], studyDate);
+
+    const updated = await store.updateDailyEntry(
+      sentence.id,
+      { title: "修正した文", reading: "しゅうせいしたぶん", meaning: "수정한 문장" },
+      studyDate
+    );
+    const updatedSentence = updated.dailyEntries.find(entry => entry.id === sentence.id);
+    expect(updatedSentence).toMatchObject({
+      title: "修正した文",
+      reading: "しゅうせいしたぶん",
+      meaning: "수정한 문장"
+    });
+    const syncedSentenceItem = updated.items.find(item => item.kind === "sentence");
+    expect(syncedSentenceItem).toMatchObject({
+      title: "修正した文",
+      reading: "しゅうせいしたぶん",
+      meaning: "수정한 문장"
+    });
+    const syncedWordItem = updated.items.find(item => item.kind === "word" && item.title === "単語");
+    expect(syncedWordItem.source).toBe("修正した文");
+    expect(syncedWordItem.sourceSentences[0].title).toBe("修正した文");
+
+    expect(await caught(() => store.updateDailyEntry("missing", { title: "x" }, studyDate))).toBeNull();
   });
 
   // ------------------------------------------------ daily entries + tombstones

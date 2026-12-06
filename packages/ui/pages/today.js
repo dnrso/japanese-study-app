@@ -52,6 +52,7 @@ export function entryFormatHelp(mode, { escapeHtml }) {
     ? [
         "첫 줄에 일본어 원문 (<code># 문장</code>, <code>#문장</code>, <code>문장</code> 모두 가능)",
         "<code>읽기 …</code> / <code>해석 …</code> 줄로 읽기와 뜻",
+        "여러 문장은 <code># 문장</code> 블록을 반복해 한 번에 저장할 수 있습니다",
         "<code>단어장</code> 다음 줄부터 <code>`단어` (읽기) 뜻 | 한자=… | 품사=… | 문자=…</code>",
         "<code>한자=雨(비 우)</code>처럼 괄호 안에 한자의 뜻·음을 쓰면 한자 노트에 함께 등록",
         "<code>문법</code> · <code>표현</code> 다음 줄부터 <code>`항목` 설명</code>",
@@ -206,7 +207,10 @@ function dailyEntryCard(entry, helpers) {
               ? `<span class="badge green">전체 등록됨</span>`
               : `<span class="badge green">등록됨</span>`}
         </div>
-        ${deleteButton(entry, helpers)}
+        <div class="daily-entry-actions">
+          ${editButton(entry, helpers)}
+          ${deleteButton(entry, helpers)}
+        </div>
       </div>
       <h3 class="daily-sentence-title" lang="ja">${speakerButton(entry.title, helpers)}<span>${helpers.highlight(entry.title)}</span></h3>
       <div class="daily-reading-meaning">
@@ -222,6 +226,10 @@ function dailyEntryCard(entry, helpers) {
       ${candidateLayout}
     </article>
   `;
+}
+
+function editButton(entry, helpers) {
+  return `<button class="icon-btn row-action-btn" type="button" data-edit-daily-entry="${helpers.escapeHtml(entry.id)}" title="수정" aria-label="수정">${icon("pencil")}</button>`;
 }
 
 function deleteButton(entry, helpers) {

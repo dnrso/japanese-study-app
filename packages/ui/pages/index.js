@@ -5,7 +5,7 @@ export { SENTENCE_PERIOD_FILTERS, SENTENCE_STATUS_FILTERS, renderSentencesPage, 
 export { renderWordsPage, wordFormFields } from "./words.js";
 export { renderStudyCardsPage } from "./studyCards.js";
 export { kanjiCard, renderKanjiPage } from "./kanji.js";
-export { renderKanjiQuizPage, renderSentenceQuizPage, renderWordQuizPage } from "./quiz.js";
+export { renderExpressionQuizPage, renderGrammarQuizPage, renderKanjiQuizPage, renderSentenceQuizPage, renderWordQuizPage } from "./quiz.js";
 export { renderReviewPage } from "./review.js";
 export { renderStatsPage } from "./stats.js";
 export { renderAccountStatusPage, renderQuizSettingsPage } from "./settings.js";

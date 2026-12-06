@@ -49,7 +49,9 @@ export function noteCardChips(links, helpers, { limit = Infinity } = {}) {
 // 노트 퀴즈: the name on a kind's button and the counter word in its hint.
 const NOTE_QUIZ_LABELS = {
   kanji: { name: "한자", unit: "자" },
-  word: { name: "단어", unit: "개" }
+  word: { name: "단어", unit: "개" },
+  grammar: { name: "문법", unit: "개" },
+  expression: { name: "표현", unit: "개" }
 };
 
 // The kinds a quiz can start for: `quizFor(note)` gives [{ kind, askable,

@@ -1,18 +1,21 @@
 const CHOICE_ATTRIBUTES = {
   word: "data-word-quiz-choice",
   kanji: "data-kanji-quiz-choice",
+  grammar: "data-grammar-quiz-choice",
+  expression: "data-expression-quiz-choice",
   sentence: "data-sentence-quiz-choice"
 };
 
 // Renders one quiz run: the question view while the session is in progress,
-// or the result view once it is finished. `family` is word | kanji | sentence;
-// `restartKind` is the data-quiz-kind that starts the same quiz again.
+// or the result view once it is finished. `family` is word | kanji | grammar |
+// expression | sentence; `restartKind` is the data-quiz-kind that starts the
+// same quiz again.
 export function quizPanel({ quiz, family, title, promptText, promptHtml, cumulativeLabel, layout = "grid", restartKind, itemById, missedCard, missedListClass, showReviewChanges = false }, helpers) {
   if (!quiz.question || !quiz.session) {
     return { hidden: true, html: "" };
   }
-  // A run limited to a scope (a note's cards, see apps/web startQuiz) names it
-  // above the header; an unscoped run renders exactly as it always did.
+  // A run limited to a scope (a note's cards or missed-only retry, see apps/web
+  // startQuiz) names it above the header; an unscoped run renders as before.
   const scope = quiz.scope || null;
   const scopeLine = scopeLabel(scope, helpers);
   if (quiz.session.finished) {
@@ -46,19 +49,20 @@ export function quizPanel({ quiz, family, title, promptText, promptHtml, cumulat
   };
 }
 
-// "노트 · 청소 정리" over a scoped run; "" for an unscoped one.
+// "노트 · 청소 정리" or "오답 복습 · 3문제" over a scoped run; "" for unscoped.
 function scopeLabel(scope, { escapeHtml }) {
   if (!scope) {
     return "";
   }
-  return `<p class="quiz-session-scope"><span class="quiz-session-scope-kind">노트</span> · <span class="quiz-session-scope-title">${escapeHtml(scope.title || "")}</span></p>`;
+  const kindText = scope.kind === "missed" ? "오답 복습" : "노트";
+  return `<p class="quiz-session-scope"><span class="quiz-session-scope-kind">${kindText}</span> · <span class="quiz-session-scope-title">${escapeHtml(scope.title || "")}</span></p>`;
 }
 
 function quizChoice(choice, index, quiz, choiceAttribute, { escapeHtml, highlight }) {
   const isSelected = quiz.selectedAnswer === choice;
   const isCorrect = quiz.answered && choice === quiz.question.correctAnswer;
   const isWrong = quiz.answered && isSelected && !isCorrect;
-  const choiceLang = quiz.question.answerType === "title" ? ' lang="ja"' : "";
+  const choiceLang = quiz.question.answerType === "title" || quiz.question.answerType === "reading" ? ' lang="ja"' : "";
   return `
     <button class="word-quiz-choice ${isCorrect ? "correct" : ""} ${isWrong ? "wrong" : ""}" type="button" ${choiceAttribute}="${escapeHtml(choice)}" ${quiz.answered ? "disabled" : ""}>
       <span class="word-quiz-choice-index" aria-hidden="true">${index + 1}</span>
@@ -99,6 +103,7 @@ function quizResult({ session, title, restartKind, itemById, missedCard, missedL
   const { escapeHtml } = helpers;
   const seen = new Set();
   const cards = [];
+  const retryableMissedIds = [];
   session.missed.forEach(entry => {
     const key = entry.id ?? `${entry.prompt}\u0000${entry.answer}`;
     if (seen.has(key)) {
@@ -106,11 +111,20 @@ function quizResult({ session, title, restartKind, itemById, missedCard, missedL
     }
     seen.add(key);
     const item = typeof itemById === "function" ? itemById(entry.id) : null;
-    if (item && typeof missedCard === "function") {
-      cards.push(missedCard(item));
+    if (item) {
+      if (entry.id) {
+        retryableMissedIds.push(entry.id);
+      }
+      if (typeof missedCard === "function") {
+        cards.push(missedCard(item));
+      }
     }
   });
   const reviewLine = showReviewChanges ? reviewChangesText(session.reviewChanges) : "";
+  const retryMissedBtn = retryableMissedIds.length
+    ? `<button class="primary-btn" type="button" data-quiz-retry-missed="${escapeHtml(restartKind)}">틀린 ${retryableMissedIds.length}문제만 다시 풀기</button>`
+    : "";
+  const restartBtnClass = retryableMissedIds.length ? "ghost-btn" : "primary-btn";
   return `
     <div class="quiz-session-header">
       <strong class="quiz-session-title">${title} 결과</strong>
@@ -119,7 +133,8 @@ function quizResult({ session, title, restartKind, itemById, missedCard, missedL
       <p class="quiz-result-score">${session.total}문제 중 <strong>${session.correct}문제</strong> 정답</p>
       ${reviewLine ? `<p class="muted quiz-result-review">${escapeHtml(reviewLine)}</p>` : ""}
       <div class="quiz-result-actions">
-        <button class="primary-btn" type="button" data-quiz-kind="${escapeHtml(restartKind)}">다시 풀기</button>
+        ${retryMissedBtn}
+        <button class="${restartBtnClass}" type="button" data-quiz-kind="${escapeHtml(restartKind)}">다시 풀기</button>
         <button class="ghost-btn" type="button" data-quiz-exit>목록으로</button>
         ${scope?.noteId ? `<button class="ghost-btn" type="button" data-quiz-open-note="${escapeHtml(scope.noteId)}">노트로 돌아가기</button>` : ""}
       </div>

@@ -34,6 +34,12 @@ const storageContract = [
   },
   { name: "saveStudyLog", params: ["studyLog"], returns: "state" },
   { name: "addDailyEntry", params: ["entry"], returns: "state" },
+  {
+    name: "updateDailyEntry",
+    params: ["id", "patch", "studyDate"],
+    returns: "state",
+    note: "updates title/reading/meaning on an existing daily entry and keeps any registered sentence item / source title in sync."
+  },
   { name: "deleteDailyEntry", params: ["id", "studyDate"], returns: "state" },
   {
     name: "restoreDailyEntry",
@@ -48,7 +54,20 @@ const storageContract = [
     note: "result is { registered, duplicates, linked, errors } (all string arrays)."
   },
   { name: "addTask", params: ["task"], returns: "state" },
+  {
+    name: "updateTask",
+    params: ["id", "patch", "studyDate"],
+    returns: "state",
+    note: "updates title/tag/note (and optional done) on an existing active task."
+  },
   { name: "updateTaskDone", params: ["id", "done", "studyDate"], returns: "state" },
+  { name: "deleteTask", params: ["id", "studyDate"], returns: "state" },
+  {
+    name: "restoreTask",
+    params: ["id", "studyDate"],
+    returns: "state",
+    note: "undo for deleteTask: clears deletedAt and bumps updatedAt."
+  },
   { name: "upsertItem", params: ["item"], returns: "state" },
   { name: "deleteItem", params: ["id", "studyDate"], returns: "state" },
   {

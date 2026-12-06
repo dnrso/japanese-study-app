@@ -1,24 +1,12 @@
 import * as core from "@nihongo-study/core";
 
 // Quiz session logic. These functions close over mutable quiz state that
-// lives in main.js (wordQuiz/kanjiQuiz/etc.), so callers pass a small `ctx`
-// object exposing getters/setters instead of module-level bindings. This
-// keeps the functions here free of main.js's module scope while preserving
-// identical behavior byte-for-byte.
+// lives in quizController (wordQuiz/kanjiQuiz/grammarQuiz/expressionQuiz/
+// sentenceQuiz), so callers pass a small `ctx` object exposing getters/setters.
 //
 // A quiz run is a session (see core's createQuizSession): each quiz state
 // object carries `session` ({index,total,correct,missed,seenIds,finished}),
 // null when no run is active. When session.finished the result view shows.
-//
-// Expected `ctx` shape:
-// {
-//   byId, state (getter via ctx.getState()), store, selectedDate (getter),
-//   wordQuizMode, kanjiQuizMode, quizReflectInReview, quizWeakOnly (session-only
-//   "약한 항목만 풀기"), today (YYYY-MM-DD),
-//   getWordQuiz, setWordQuiz, getKanjiQuiz, setKanjiQuiz,
-//   getSentenceQuiz, setSentenceQuiz, speak,
-//   renderWordQuiz, renderKanjiQuiz, renderSentenceQuiz, renderAll
-// }
 
 export function emptyQuiz() {
   return { question: null, answered: false, selectedAnswer: "", result: null, session: null };
@@ -37,19 +25,35 @@ function sentenceModeOf(kind) {
   return kind === "sentence-listen" ? "listen" : "meaning";
 }
 
-// Builds one question for `kind` (word | kanji | sentence-meaning |
-// sentence-listen), skipping items already asked in the session. `itemId` is
-// the item the session plan wants asked next. `questionIds` (null = whole
-// pool) limits what may be asked; choices always come from the full pool.
+function modeFor(kind, ctx) {
+  if (kind === "kanji") {
+    return ctx.kanjiQuizMode || "random";
+  }
+  if (kind === "grammar") {
+    return ctx.grammarQuizMode || "auto";
+  }
+  if (kind === "expression") {
+    return ctx.expressionQuizMode || "auto";
+  }
+  return ctx.wordQuizMode || "random";
+}
+
+// Builds one question for `kind` (word | kanji | grammar | expression |
+// sentence-meaning | sentence-listen), skipping items already asked in the
+// session. `itemId` is the item the session plan wants asked next.
+// `questionIds` (null = whole pool) limits what may be asked; choices always
+// come from the full pool.
 function buildQuestion(kind, ctx, excludeIds, questionIds = null, itemId = "") {
+  const entries = allEntries(ctx);
   if (kind === "sentence-meaning" || kind === "sentence-listen") {
-    return core.buildSentenceQuizQuestion({ entries: allEntries(ctx), mode: sentenceModeOf(kind), excludeIds, questionIds, itemId });
+    return core.buildSentenceQuizQuestion({ entries, mode: sentenceModeOf(kind), excludeIds, questionIds, itemId });
   }
   const isKanji = kind === "kanji";
   return core.buildQuizQuestion({
     items: ctx.getState().items,
-    kind: isKanji ? "kanji" : "word",
-    mode: isKanji ? ctx.kanjiQuizMode : ctx.wordQuizMode,
+    entries,
+    kind,
+    mode: modeFor(kind, ctx),
     forwardMode: isKanji ? "kanjiToMeaning" : "jpToMeaning",
     reverseMode: isKanji ? "meaningToKanji" : "meaningToJp",
     excludeIds,
@@ -64,11 +68,12 @@ function buildQuestion(kind, ctx, excludeIds, questionIds = null, itemId = "") {
 // `size` defaults to the 퀴즈 문제 수 setting; a scoped run passes its own.
 function planFor(kind, ctx, questionIds, size = ctx.quizSessionSize) {
   const { items } = ctx.getState();
+  const entries = allEntries(ctx);
   const isSentence = kind === "sentence-meaning" || kind === "sentence-listen";
   return core.planQuizQuestionIds({
     candidates: isSentence
-      ? core.sentenceQuizPlanCandidates({ items, entries: allEntries(ctx) })
-      : core.quizCandidates(items, kind),
+      ? core.sentenceQuizPlanCandidates({ items, entries })
+      : core.quizCandidates(items, kind, { mode: modeFor(kind, ctx), entries }),
     size,
     questionIds
   });
@@ -81,14 +86,26 @@ function questionIdsFor(kind, ctx) {
   if (!ctx.quizWeakOnly) {
     return null;
   }
-  return core.weakQuizQuestionIds({ items: ctx.getState().items, entries: allEntries(ctx), quizKind: kind });
+  const mode = modeFor(kind, ctx);
+  return core.weakQuizQuestionIds({
+    items: ctx.getState().items,
+    entries: allEntries(ctx),
+    quizKind: kind,
+    mode: core.isReadingQuizMode(mode) ? mode : ""
+  });
 }
 
 function panelIdFor(kind) {
-  return kind === "kanji" ? "kanjiQuizPanel" : kind === "word" ? "wordQuizPanel" : "sentenceQuizPanel";
+  if (kind === "kanji") return "kanjiQuizPanel";
+  if (kind === "word") return "wordQuizPanel";
+  if (kind === "grammar") return "grammarQuizPanel";
+  if (kind === "expression") return "expressionQuizPanel";
+  return "sentenceQuizPanel";
 }
 
-// Slot for the quiz state of a given panel family (word | kanji | sentence).
+// Slot for the quiz state of a given panel family (word | kanji | grammar |
+// expression | sentence). Grammar/expression default safely so legacy unit-test
+// contexts without those setters keep working.
 function slot(family, ctx) {
   if (family === "kanji") {
     return { get: ctx.getKanjiQuiz, set: ctx.setKanjiQuiz };
@@ -96,17 +113,42 @@ function slot(family, ctx) {
   if (family === "word") {
     return { get: ctx.getWordQuiz, set: ctx.setWordQuiz };
   }
+  if (family === "grammar") {
+    return {
+      get: ctx.getGrammarQuiz || (() => emptyQuiz()),
+      set: ctx.setGrammarQuiz || (() => {})
+    };
+  }
+  if (family === "expression") {
+    return {
+      get: ctx.getExpressionQuiz || (() => emptyQuiz()),
+      set: ctx.setExpressionQuiz || (() => {})
+    };
+  }
   return { get: ctx.getSentenceQuiz, set: ctx.setSentenceQuiz };
 }
 
 function familyOf(kind) {
-  return kind === "word" || kind === "kanji" ? kind : "sentence";
+  if (kind === "word" || kind === "kanji" || kind === "grammar" || kind === "expression") {
+    return kind;
+  }
+  return "sentence";
+}
+
+function clearAllQuizzes(ctx) {
+  ctx.setWordQuiz?.(emptyQuiz());
+  ctx.setKanjiQuiz?.(emptyQuiz());
+  ctx.setGrammarQuiz?.(emptyQuiz());
+  ctx.setExpressionQuiz?.(emptyQuiz());
+  ctx.setSentenceQuiz?.(emptySentenceQuiz());
 }
 
 function renderAllQuizzes(ctx) {
-  ctx.renderWordQuiz();
-  ctx.renderKanjiQuiz();
-  ctx.renderSentenceQuiz();
+  ctx.renderWordQuiz?.();
+  ctx.renderKanjiQuiz?.();
+  ctx.renderGrammarQuiz?.();
+  ctx.renderExpressionQuiz?.();
+  ctx.renderSentenceQuiz?.();
 }
 
 function preferredScrollBehavior() {
@@ -118,19 +160,20 @@ function preferredScrollBehavior() {
 // Starts a new session of up to ctx.quizSessionSize questions (the 퀴즈 문제 수
 // setting), planned up front; "다시 풀기" calls this again and re-plans.
 //
-// `scope` ({ noteId, title, questionIds }, e.g. a note's cards) narrows what may
-// be asked on top of the weak-only restriction, and a scoped run asks every
-// askable card in it once, ignoring the 퀴즈 문제 수 setting. It is kept on the
-// quiz state (see quizScopeOf) so 다시 풀기 can start the same scoped quiz.
+// `scope` ({ noteId, title, questionIds, kind }, e.g. a note's cards or a
+// missed-only retry) narrows what may be asked, and a scoped run asks every
+// askable card in it once, ignoring the 퀴즈 문제 수 setting. A missed-only
+// retry (`scope.kind === "missed"`) bypasses quizWeakOnly so every missed
+// question from the finished session is always asked.
 export function startQuiz(kind, ctx, { scope = null } = {}) {
   const { byId } = ctx;
   const family = familyOf(kind);
-  const questionIds = core.intersectQuestionIds(questionIdsFor(kind, ctx), scope?.questionIds ?? null);
+  const questionIds = scope?.kind === "missed"
+    ? [...(scope.questionIds || [])]
+    : core.intersectQuestionIds(questionIdsFor(kind, ctx), scope?.questionIds ?? null);
   const plan = planFor(kind, ctx, questionIds, scope ? (questionIds || []).length : ctx.quizSessionSize);
   const question = plan.length ? buildQuestion(kind, ctx, [], questionIds, plan[0]) : null;
-  ctx.setWordQuiz(emptyQuiz());
-  ctx.setKanjiQuiz(emptyQuiz());
-  ctx.setSentenceQuiz(emptySentenceQuiz());
+  clearAllQuizzes(ctx);
   if (!question) {
     renderAllQuizzes(ctx);
     return;
@@ -153,15 +196,48 @@ export function startQuiz(kind, ctx, { scope = null } = {}) {
   }
 }
 
+// Re-runs only the unique missed items from the finished quiz of `kind`.
+export function retryMissedQuiz(kind, ctx) {
+  const family = familyOf(kind);
+  const finishedQuiz = slot(family, ctx).get();
+  if (!finishedQuiz?.session?.missed?.length) {
+    return false;
+  }
+  const isSentence = family === "sentence";
+  const liveIds = new Set(
+    isSentence
+      ? allEntries(ctx).map(entry => entry.id)
+      : ctx.getState().items.map(item => item.id)
+  );
+  const seen = new Set();
+  const missedIds = [];
+  finishedQuiz.session.missed.forEach(entry => {
+    if (entry?.id && !seen.has(entry.id) && liveIds.has(entry.id)) {
+      seen.add(entry.id);
+      missedIds.push(entry.id);
+    }
+  });
+  if (!missedIds.length) {
+    return false;
+  }
+  const originScope = finishedQuiz.scope;
+  const scope = {
+    kind: "missed",
+    title: `${missedIds.length}문제`,
+    questionIds: missedIds,
+    ...(originScope?.noteId ? { noteId: originScope.noteId } : {})
+  };
+  startQuiz(kind, ctx, { scope });
+  return Boolean(slot(family, ctx).get()?.session);
+}
+
 // The scope of the run held in `kind`'s panel (see startQuiz), or null.
 export function quizScopeOf(kind, ctx) {
   return slot(familyOf(kind), ctx).get()?.scope || null;
 }
 
 export function exitQuizSession(ctx) {
-  ctx.setWordQuiz(emptyQuiz());
-  ctx.setKanjiQuiz(emptyQuiz());
-  ctx.setSentenceQuiz(emptySentenceQuiz());
+  clearAllQuizzes(ctx);
   renderAllQuizzes(ctx);
   ctx.byId("quiz-select")?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
 }
@@ -255,8 +331,9 @@ export async function submitSentenceQuizChoice(selectedAnswer, ctx) {
 }
 
 export async function submitQuizChoice(kind, selectedAnswer, ctx) {
-  const quiz = kind === "kanji" ? ctx.getKanjiQuiz() : ctx.getWordQuiz();
-  if (answerInFlight) {
+  const targetSlot = slot(kind, ctx);
+  const quiz = targetSlot.get();
+  if (!quiz?.question || quiz.answered || answerInFlight) {
     return;
   }
   answerInFlight = true;
@@ -272,7 +349,7 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
     const correct = Boolean(response.result?.correct);
     const savedItem = response.state.items.find(candidate => candidate.id === quiz.question.item.id);
     const action = await applyQuizReview(response.result?.missing ? null : savedItem, correct, ctx);
-    const current = kind === "kanji" ? ctx.getKanjiQuiz() : ctx.getWordQuiz();
+    const current = targetSlot.get();
     if (current.question !== quiz.question) {
       // The run was exited/restarted while the answer was being saved.
       ctx.renderAll();
@@ -288,11 +365,7 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
       result: response.result,
       session: core.recordQuizReviewChange(core.recordQuizAnswer(quiz.session, question, correct, selectedAnswer), action)
     };
-    if (kind === "kanji") {
-      ctx.setKanjiQuiz(nextQuiz);
-    } else {
-      ctx.setWordQuiz(nextQuiz);
-    }
+    targetSlot.set(nextQuiz);
     // Full refresh: the review queue, home counts and result cards show the new
     // review values. The quiz panels render from the quiz state set above, so
     // the answer feedback and 다음 문제 button survive it.

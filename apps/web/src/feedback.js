@@ -15,7 +15,9 @@ export function formatDeleteUndoMessage(kind, label, maxLength = 24) {
     ? "노트를 삭제했습니다."
     : kind === "dailyEntry"
       ? "기록을 삭제했습니다."
-      : "항목을 삭제했습니다.";
+      : kind === "task"
+        ? "할 일을 삭제했습니다."
+        : "항목을 삭제했습니다.";
   return short ? `'${short}' ${suffix}` : suffix;
 }
 
@@ -30,6 +32,19 @@ export function validateAndNormalizeTaskInput(values = {}) {
   const tag = String(values.tag ?? "").trim() || "일반";
   const note = String(values.note ?? "").trim();
   return { valid: true, data: { title, tag, note } };
+}
+
+/**
+ * Validates and normalizes the 문장 수정 form inputs.
+ */
+export function validateAndNormalizeSentenceInput(values = {}) {
+  const title = String(values.title ?? "").trim();
+  if (!title) {
+    return { valid: false, field: "title", error: "일본어 원문을 입력해 주세요." };
+  }
+  const reading = String(values.reading ?? "").trim();
+  const meaning = String(values.meaning ?? "").trim();
+  return { valid: true, data: { title, reading, meaning } };
 }
 
 /**
@@ -364,21 +379,33 @@ export function createConfirmDialog({ byId } = {}) {
 }
 
 /**
- * In-app 할 일 추가 form dialog controller backed by #taskDialog.
+ * In-app 할 일 추가/수정 form dialog controller backed by #taskDialog.
  */
 export function createTaskDialog({ byId } = {}) {
-  let activeOnSave = null;
+  let activeSession = null;
 
   function bind() {
     const dialog = byId("taskDialog");
     const form = byId("taskDialogForm");
     const cancelBtn = byId("taskDialogCancel");
+    const deleteBtn = byId("taskDialogDelete");
     const errorEl = byId("taskDialogError");
     if (!dialog || !form || !cancelBtn) {
       return;
     }
 
     cancelBtn.addEventListener("click", () => dialog.close("cancel"));
+    deleteBtn?.addEventListener("click", async () => {
+      const target = activeSession?.task;
+      const onDelete = activeSession?.onDelete;
+      if (!target || typeof onDelete !== "function") {
+        return;
+      }
+      const deleted = await onDelete(target);
+      if (deleted !== false) {
+        dialog.close("delete");
+      }
+    });
     form.addEventListener("input", () => setDialogError(errorEl, form, "", ""));
     form.addEventListener("submit", async event => {
       event.preventDefault();
@@ -393,7 +420,7 @@ export function createTaskDialog({ byId } = {}) {
       }
       await runWithSubmitLock(form, async () => {
         try {
-          await activeOnSave?.(result.data);
+          await activeSession?.onSave?.(result.data);
           dialog.close("save");
         } catch (error) {
           setDialogError(errorEl, form, "", error?.message || String(error));
@@ -401,22 +428,100 @@ export function createTaskDialog({ byId } = {}) {
       });
     });
     dialog.addEventListener("close", () => {
-      activeOnSave = null;
+      activeSession = null;
       setDialogError(errorEl, form, "", "");
     });
   }
 
-  function open({ onSave } = {}) {
+  function open({ task = null, onSave, onDelete } = {}) {
     const dialog = byId("taskDialog");
     const form = byId("taskDialogForm");
+    const titleEl = byId("taskDialogTitle");
+    const deleteBtn = byId("taskDialogDelete");
     const errorEl = byId("taskDialogError");
     if (!dialog || !form) {
       return;
     }
-    activeOnSave = typeof onSave === "function" ? onSave : null;
-    if (form.elements.title) form.elements.title.value = "";
-    if (form.elements.tag) form.elements.tag.value = "일반";
-    if (form.elements.note) form.elements.note.value = "";
+    activeSession = {
+      task,
+      onSave: typeof onSave === "function" ? onSave : null,
+      onDelete: typeof onDelete === "function" ? onDelete : null
+    };
+    if (titleEl) {
+      titleEl.textContent = task ? "할 일 수정" : "할 일 추가";
+    }
+    if (deleteBtn) {
+      deleteBtn.hidden = !task || typeof onDelete !== "function";
+    }
+    if (form.elements.title) form.elements.title.value = task?.title || "";
+    if (form.elements.tag) form.elements.tag.value = task?.tag || "일반";
+    if (form.elements.note) form.elements.note.value = task?.note || "";
+    setDialogError(errorEl, form, "", "");
+    dialog.returnValue = "";
+    dialog.showModal();
+    form.elements.title?.focus?.();
+  }
+
+  return { bind, open };
+}
+
+/**
+ * In-app 저장된 문장 수정 form dialog controller backed by #sentenceDialog.
+ */
+export function createSentenceDialog({ byId } = {}) {
+  let activeSession = null;
+
+  function bind() {
+    const dialog = byId("sentenceDialog");
+    const form = byId("sentenceDialogForm");
+    const cancelBtn = byId("sentenceDialogCancel");
+    const errorEl = byId("sentenceDialogError");
+    if (!dialog || !form || !cancelBtn) {
+      return;
+    }
+
+    cancelBtn.addEventListener("click", () => dialog.close("cancel"));
+    form.addEventListener("input", () => setDialogError(errorEl, form, "", ""));
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const result = validateAndNormalizeSentenceInput({
+        title: form.elements.title?.value,
+        reading: form.elements.reading?.value,
+        meaning: form.elements.meaning?.value
+      });
+      if (!result.valid) {
+        setDialogError(errorEl, form, result.field, result.error);
+        return;
+      }
+      await runWithSubmitLock(form, async () => {
+        try {
+          await activeSession?.onSave?.(result.data);
+          dialog.close("save");
+        } catch (error) {
+          setDialogError(errorEl, form, "", error?.message || String(error));
+        }
+      });
+    });
+    dialog.addEventListener("close", () => {
+      activeSession = null;
+      setDialogError(errorEl, form, "", "");
+    });
+  }
+
+  function open({ entry = null, onSave } = {}) {
+    const dialog = byId("sentenceDialog");
+    const form = byId("sentenceDialogForm");
+    const errorEl = byId("sentenceDialogError");
+    if (!dialog || !form) {
+      return;
+    }
+    activeSession = {
+      entry,
+      onSave: typeof onSave === "function" ? onSave : null
+    };
+    if (form.elements.title) form.elements.title.value = entry?.title || "";
+    if (form.elements.reading) form.elements.reading.value = entry?.reading || "";
+    if (form.elements.meaning) form.elements.meaning.value = entry?.meaning || "";
     setDialogError(errorEl, form, "", "");
     dialog.returnValue = "";
     dialog.showModal();

@@ -90,10 +90,17 @@ describe("weak-only quizzes", () => {
   });
 
   it("maps weak sentence items to their daily entries by title", () => {
-    const all = [...items, ...sentenceItems];
+    const all = [
+      ...items,
+      ...sentenceItems,
+      { id: "g1", kind: "grammar", title: "〜てしまう", meaning: "완료", quizWrongCount: 1 },
+      { id: "e1", kind: "expression", title: "お疲れ様です", meaning: "수고", quizWrongCount: 1 }
+    ];
     expect(weakQuizQuestionIds({ items: all, entries, quizKind: "sentence-meaning" })).toEqual(["e2"]);
     expect(weakQuizQuestionIds({ items: all, entries, quizKind: "word" })).toEqual(["a"]);
-    expect(weakQuizCounts({ items: all, entries })).toEqual({ word: 1, kanji: 0, sentence: 1 });
+    expect(weakQuizQuestionIds({ items: all, entries, quizKind: "grammar" })).toEqual(["g1"]);
+    expect(weakQuizQuestionIds({ items: all, entries, quizKind: "expression" })).toEqual(["e1"]);
+    expect(weakQuizCounts({ items: all, entries })).toEqual({ word: 1, kanji: 0, grammar: 1, expression: 1, sentence: 1 });
   });
 
   it("availability: weak-only with no weak items is unavailable (reason weak)", () => {

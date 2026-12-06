@@ -176,6 +176,92 @@ export async function analyzeJapaneseSentence({
 // conversational reply or preamble text before the block is rejected here
 // before it ever reaches the client.
 const sentenceStructuralLabelLine = /^(?:읽기(?:\s|$)|해석(?:\s|$)|(?:-\s*)?(?:\*\*)?(?:단어장|문법|표현)(?:\*\*)?$)/;
+const sentenceSectionHeaderLine = /^(?:#{1,6}\s*)?(?:-\s*)?(?:\*\*)?(?:단어장|문법|표현)(?:\*\*)?$/;
+const sentenceReadingOrMeaningLine = /^(?:-\s*)?(?:\*\*)?(?:읽기|해석)(?:\*\*)?(?:\s|:|$)/;
+const sentenceHorizontalRuleLine = /^(?:-{3,}|\*{3,}|_{3,})$/;
+const sentenceQuotedOrBulletLine = /^(?:-\s*)?[`'"“‘]/;
+
+function nextNonEmptySentenceLine(lines, startIndex) {
+  for (let index = startIndex; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim();
+    if (trimmed && !sentenceHorizontalRuleLine.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return "";
+}
+
+function startsNewSentenceBlock(trimmed, nextTrimmed, { currentHasHash, currentHasField }) {
+  if (!trimmed || sentenceHorizontalRuleLine.test(trimmed) || sentenceSectionHeaderLine.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith("#")) {
+    const body = trimmed.replace(/^#{1,6}\s*/, "").trim();
+    return Boolean(body) && !sentenceSectionHeaderLine.test(body) && (currentHasHash || currentHasField);
+  }
+  if (!currentHasField || sentenceReadingOrMeaningLine.test(trimmed) || sentenceQuotedOrBulletLine.test(trimmed)) {
+    return false;
+  }
+  return Boolean(nextTrimmed && sentenceReadingOrMeaningLine.test(nextTrimmed));
+}
+
+function splitSentenceBlocks(rawText) {
+  const original = String(rawText || "").trim();
+  if (!original) {
+    return [];
+  }
+  const lines = original.split(/\r?\n/);
+  const blocks = [];
+  let currentLines = [];
+  let currentHasHash = false;
+  let currentHasField = false;
+
+  const flush = () => {
+    const joined = currentLines.join("\n").trim();
+    if (joined) {
+      blocks.push(joined);
+    }
+    currentLines = [];
+    currentHasHash = false;
+    currentHasField = false;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!currentLines.length) {
+      if (!trimmed || sentenceHorizontalRuleLine.test(trimmed)) {
+        continue;
+      }
+      currentLines.push(line);
+      currentHasHash = trimmed.startsWith("#") && !sentenceSectionHeaderLine.test(trimmed);
+      currentHasField = sentenceReadingOrMeaningLine.test(trimmed);
+      continue;
+    }
+    if (sentenceHorizontalRuleLine.test(trimmed)) {
+      const next = nextNonEmptySentenceLine(lines, index + 1);
+      const nextAfterNext = next ? nextNonEmptySentenceLine(lines, lines.findIndex((candidate, idx) => idx > index && candidate.trim() === next) + 1) : "";
+      if (next && startsNewSentenceBlock(next, nextAfterNext, { currentHasHash, currentHasField })) {
+        flush();
+        continue;
+      }
+    }
+    const next = nextNonEmptySentenceLine(lines, index + 1);
+    if (startsNewSentenceBlock(trimmed, next, { currentHasHash, currentHasField })) {
+      flush();
+      currentLines.push(line);
+      currentHasHash = trimmed.startsWith("#") && !sentenceSectionHeaderLine.test(trimmed);
+      currentHasField = sentenceReadingOrMeaningLine.test(trimmed);
+      continue;
+    }
+    currentLines.push(line);
+    if (sentenceReadingOrMeaningLine.test(trimmed)) {
+      currentHasField = true;
+    }
+  }
+  flush();
+  return blocks;
+}
 
 function extractSentenceHeadingLine(line) {
   const trimmed = String(line || "").trim();
@@ -189,7 +275,7 @@ function extractSentenceHeadingLine(line) {
   return withoutHash;
 }
 
-export function hasValidSentenceBlockStructure(rawText) {
+function hasValidSingleSentenceBlock(rawText) {
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map(line => line.trim())
@@ -206,6 +292,14 @@ export function hasValidSentenceBlockStructure(rawText) {
   const hasReading = lines.some(line => line.startsWith("읽기"));
   const hasMeaning = lines.some(line => line.startsWith("해석"));
   return hasReading && hasMeaning;
+}
+
+export function hasValidSentenceBlockStructure(rawText) {
+  const blocks = splitSentenceBlocks(rawText);
+  if (!blocks.length) {
+    return false;
+  }
+  return blocks.every(hasValidSingleSentenceBlock);
 }
 
 export async function analyzeJapaneseSentenceForStudy({
