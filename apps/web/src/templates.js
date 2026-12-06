@@ -486,26 +486,24 @@ function quizPageTemplate() {
           <article class="quiz-card">
             <span class="badge red">단어</span>
             <strong>단어 퀴즈</strong>
-            <span class="quiz-card-desc">단어 뜻·읽기 고르기</span>
+            <span class="quiz-card-desc">뜻·단어 고르기 (한자 포함 단어는 읽기 추가 출제)</span>
             <div class="quiz-card-pool" id="quizPool-word"></div>
             <div class="quiz-mode-options" aria-label="단어 퀴즈 유형">
               <label><input type="radio" name="wordQuizMode" value="random" checked /> 완전 랜덤</label>
               <label><input type="radio" name="wordQuizMode" value="jpToMeaning" /> 일본어 → 뜻</label>
               <label><input type="radio" name="wordQuizMode" value="meaningToJp" /> 뜻 → 일본어</label>
-              <label><input type="radio" name="wordQuizMode" value="jpToReading" /> 단어 → 읽기</label>
             </div>
             <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="word">시작</button>
           </article>
           <article class="quiz-card">
             <span class="badge yellow">한자</span>
             <strong>한자 퀴즈</strong>
-            <span class="quiz-card-desc">한자 뜻·읽기 고르기</span>
+            <span class="quiz-card-desc">한자를 보고 뜻(또는 뜻을 보고 한자) 고르기</span>
             <div class="quiz-card-pool" id="quizPool-kanji"></div>
             <div class="quiz-mode-options" aria-label="한자 퀴즈 유형">
               <label><input type="radio" name="kanjiQuizMode" value="random" checked /> 완전 랜덤</label>
               <label><input type="radio" name="kanjiQuizMode" value="kanjiToMeaning" /> 한자 → 뜻</label>
               <label><input type="radio" name="kanjiQuizMode" value="meaningToKanji" /> 뜻 → 한자</label>
-              <label><input type="radio" name="kanjiQuizMode" value="kanjiToReading" /> 한자 → 읽기</label>
             </div>
             <button class="primary-btn quiz-start-btn" type="button" data-quiz-kind="kanji">시작</button>
           </article>

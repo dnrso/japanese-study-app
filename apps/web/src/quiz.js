@@ -9,7 +9,17 @@ import * as core from "@nihongo-study/core";
 // null when no run is active. When session.finished the result view shows.
 
 export function emptyQuiz() {
-  return { question: null, answered: false, selectedAnswer: "", result: null, session: null };
+  return {
+    question: null,
+    stage: "main",
+    answered: false,
+    selectedAnswer: "",
+    stage1Correct: null,
+    readingSelectedAnswer: "",
+    readingCorrect: null,
+    result: null,
+    session: null
+  };
 }
 
 export function emptySentenceQuiz() {
@@ -86,12 +96,10 @@ function questionIdsFor(kind, ctx) {
   if (!ctx.quizWeakOnly) {
     return null;
   }
-  const mode = modeFor(kind, ctx);
   return core.weakQuizQuestionIds({
     items: ctx.getState().items,
     entries: allEntries(ctx),
-    quizKind: kind,
-    mode: core.isReadingQuizMode(mode) ? mode : ""
+    quizKind: kind
   });
 }
 
@@ -259,7 +267,18 @@ export function nextQuizQuestion(family, ctx) {
     if (!question) {
       set({ ...quiz, session: { ...session, finished: true } });
     } else {
-      set({ ...quiz, question, answered: false, selectedAnswer: "", result: null, session });
+      set({
+        ...quiz,
+        question,
+        stage: "main",
+        answered: false,
+        selectedAnswer: "",
+        stage1Correct: null,
+        readingSelectedAnswer: "",
+        readingCorrect: null,
+        result: null,
+        session
+      });
       if (question.mode === "listen") {
         ctx.speak(question.item.title);
       }
@@ -336,17 +355,53 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
   if (!quiz?.question || quiz.answered || answerInFlight) {
     return;
   }
+
+  const hasReadingStep = kind === "word" && Boolean(quiz.question.readingStep);
+  const currentStage = quiz.stage || "main";
+
+  // Step 1 of a 2-step kanji word: record step 1 locally and immediately show
+  // step 2 (reading) before submitting the combined outcome once.
+  if (hasReadingStep && currentStage === "main") {
+    const stage1Correct = selectedAnswer === quiz.question.correctAnswer;
+    targetSlot.set({
+      ...quiz,
+      stage: "reading",
+      selectedAnswer,
+      stage1Correct,
+      readingSelectedAnswer: "",
+      readingCorrect: null
+    });
+    renderAllQuizzes(ctx);
+    return;
+  }
+
   answerInFlight = true;
   try {
+    const isReadingFinish = hasReadingStep && currentStage === "reading";
+    const readingCorrect = isReadingFinish
+      ? selectedAnswer === quiz.question.readingStep.correctAnswer
+      : null;
+    // For 2-step kanji words, both steps must be correct. When step 1 was right
+    // and step 2 was wrong, submit the reading answer so storage evaluates false;
+    // when step 1 was wrong, submit step 1's wrong answer so storage evaluates false.
+    const submitAnswerType = isReadingFinish && quiz.stage1Correct
+      ? "reading"
+      : quiz.question.answerType;
+    const submitSelectedAnswer = isReadingFinish && !quiz.stage1Correct
+      ? quiz.selectedAnswer
+      : selectedAnswer;
+
     const response = await ctx.store.submitWordQuizAnswer({
       quizKind: kind,
       itemId: quiz.question.item.id,
-      selectedAnswer,
-      answerType: quiz.question.answerType,
+      selectedAnswer: submitSelectedAnswer,
+      answerType: submitAnswerType,
       studyDate: ctx.selectedDate
     });
     ctx.setState(response.state);
-    const correct = Boolean(response.result?.correct);
+    const correct = isReadingFinish
+      ? Boolean(quiz.stage1Correct) && Boolean(readingCorrect)
+      : Boolean(response.result?.correct);
     const savedItem = response.state.items.find(candidate => candidate.id === quiz.question.item.id);
     const action = await applyQuizReview(response.result?.missing ? null : savedItem, correct, ctx);
     const current = targetSlot.get();
@@ -357,13 +412,26 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
     }
     const item = ctx.getState().items.find(candidate => candidate.id === quiz.question.item.id);
     const question = { ...quiz.question, item: item || quiz.question.item };
+    const result = isReadingFinish
+      ? {
+          ...response.result,
+          correct,
+          stage1Correct: Boolean(quiz.stage1Correct),
+          readingCorrect: Boolean(readingCorrect)
+        }
+      : response.result;
     const nextQuiz = {
       ...quiz,
       question,
       answered: true,
-      selectedAnswer,
-      result: response.result,
-      session: core.recordQuizReviewChange(core.recordQuizAnswer(quiz.session, question, correct, selectedAnswer), action)
+      selectedAnswer: isReadingFinish ? quiz.selectedAnswer : selectedAnswer,
+      readingSelectedAnswer: isReadingFinish ? selectedAnswer : "",
+      readingCorrect,
+      result,
+      session: core.recordQuizReviewChange(
+        core.recordQuizAnswer(quiz.session, question, correct, submitSelectedAnswer),
+        action
+      )
     };
     targetSlot.set(nextQuiz);
     // Full refresh: the review queue, home counts and result cards show the new

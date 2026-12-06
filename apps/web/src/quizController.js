@@ -185,7 +185,6 @@ export function createQuizController(ctx) {
         return;
       }
       const mode = modeFor(quizKind);
-      const isReading = core.isReadingQuizMode(mode);
       const isClozeOnly = (quizKind === "grammar" || quizKind === "expression") && mode === "cloze";
       const availability = core.quizAvailability({
         items: state.items,
@@ -199,13 +198,13 @@ export function createQuizController(ctx) {
         : availability.reason === "cloze"
           ? "문장과 연결된 항목이 없습니다"
           : availability.reason === "count"
-            ? `${isReading ? "읽기가 있는 " : ""}${QUIZ_UNIT_SUBJECT[quizKind]} ${availability.required}개 이상 필요합니다 (현재 ${availability.poolSize}개)`
+            ? `${QUIZ_UNIT_SUBJECT[quizKind]} ${availability.required}개 이상 필요합니다 (현재 ${availability.poolSize}개)`
             : `서로 다른 보기가 ${availability.required}개 이상 필요합니다 (현재 ${availability.distinctCount}개)`;
       const countText = quizWeakOnly
         ? `약한 ${QUIZ_UNIT_LABELS[quizKind]} ${availability.questionCount}개`
         : isClozeOnly
           ? `빈칸 출제 ${availability.questionCount}개 / 전체 ${availability.poolSize}개`
-          : `${isReading ? "읽기 가능 " : ""}${QUIZ_UNIT_LABELS[quizKind]} ${availability.poolSize}개`;
+          : `${QUIZ_UNIT_LABELS[quizKind]} ${availability.poolSize}개`;
       pool.innerHTML = `<span>${countText}</span>${warning ? `<p class="quiz-card-warn">${escapeHtml(warning)}</p>` : ""}`;
       startBtn.disabled = !availability.canStart;
     });
