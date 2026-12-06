@@ -391,41 +391,30 @@ export function nextWordSort(currentSort = { key: "", direction: "" }, key) {
 export const QUIZ_MIN_CANDIDATES = 4;
 export const QUIZ_SESSION_SIZE = 10;
 
+// Canonical comparison/dedup form shared with storage-idb's submitWordQuizAnswer
+// (`text(value)` = String(value ?? "").trim()), so distractors and grading
+// never diverge on leading/trailing whitespace.
+export function normalizeQuizAnswer(value) {
+  return String(value ?? "").trim();
+}
+
 // --- Session planning (pure). Which items a session asks about, chosen once at
-// session start from three buckets so newly added items cannot crowd out the
-// rest:
-//   weak  - isWeakItem (wrong at least once, not yet 2 correct in a row)
-//   new   - never quizzed (quizCorrectCount + quizWrongCount === 0)
-//   stale - quizzed before and not weak
-// Quotas of `size`: weak 40%, new 30%, stale 30% (floored; the rounding
-// remainder goes to weak first, then stale: 10 -> 4/3/3, 5 -> 3/1/1). A bucket
-// with fewer items than its quota gives the shortfall to the others, stale
-// first, then weak, then new. The chosen ids are shuffled so buckets interleave.
-export const QUIZ_PLAN_QUOTAS = Object.freeze({ weak: 0.4, new: 0.3, stale: 0.3 });
+// session start in strict priority tiers:
+//   1. new   - never quizzed (quizCorrectCount + quizWrongCount === 0), shuffled
+//   2. weak  - recently wrong weak items (isWeakItem), ordered by latest
+//              lastQuizWrongAt, then higher quizWrongCount, then older lastQuizzedAt
+//   3. rest  - remaining slots mixed from already-quizzed non-weak items:
+//              60% lowest quizCorrectCount + 40% oldest lastQuizzedAt (deduped,
+//              then shuffled together).
+export const QUIZ_PLAN_QUOTAS = Object.freeze({ stale: 0.4, lowCorrect: 0.6 });
 
 function quizItemIsNew(item) {
   return Number(item?.quizCorrectCount || 0) + Number(item?.quizWrongCount || 0) === 0;
 }
 
-function quizPlanQuotas(size) {
-  const quotas = {
-    weak: Math.floor(size * QUIZ_PLAN_QUOTAS.weak),
-    new: Math.floor(size * QUIZ_PLAN_QUOTAS.new),
-    stale: Math.floor(size * QUIZ_PLAN_QUOTAS.stale)
-  };
-  let remainder = size - quotas.weak - quotas.new - quotas.stale;
-  for (const key of ["weak", "stale"]) {
-    if (remainder > 0) {
-      quotas[key] += 1;
-      remainder -= 1;
-    }
-  }
-  return quotas;
-}
-
-// Candidates need { id, ...quiz stats }. `questionIds` (weak-only quiz)
-// restricts the askable set first. Returns ordered ids, no duplicates, of length
-// min(size, askable count).
+// Candidates need { id, ...quiz stats }. `questionIds` (weak-only / note /
+// missed-retry scope) restricts the askable set first. Returns ordered ids,
+// no duplicates, of length min(size, askable count).
 export function planQuizQuestionIds({ candidates = [], size = QUIZ_SESSION_SIZE, random = Math.random, questionIds = null } = {}) {
   const allowed = questionIds ? new Set(questionIds) : null;
   const seen = new Set();
@@ -440,30 +429,68 @@ export function planQuizQuestionIds({ candidates = [], size = QUIZ_SESSION_SIZE,
   if (!wanted) {
     return [];
   }
-  const quotas = quizPlanQuotas(Math.max(0, Math.trunc(Number(size)) || 0));
+
   const stamp = item => String(item.lastQuizzedAt || "");
-  // Shuffle first, then stable-sort: ties keep their random order.
-  const buckets = {
-    weak: shuffle(askable.filter(isWeakItem), random).sort((a, b) =>
-      Number(b.quizWrongCount || 0) - Number(a.quizWrongCount || 0) || stamp(a).localeCompare(stamp(b))),
-    new: shuffle(askable.filter(item => !isWeakItem(item) && quizItemIsNew(item)), random),
-    stale: shuffle(askable.filter(item => !isWeakItem(item) && !quizItemIsNew(item)), random)
-      .sort((a, b) => stamp(a).localeCompare(stamp(b)))
-  };
-  const chosen = [];
-  const taken = { weak: 0, new: 0, stale: 0 };
-  for (const key of ["weak", "new", "stale"]) {
-    taken[key] = Math.min(quotas[key], buckets[key].length, wanted - chosen.length);
-    chosen.push(...buckets[key].slice(0, taken[key]));
+  const wrongStamp = item => String(item.lastQuizWrongAt || "");
+  const correctCount = item => Number(item.quizCorrectCount || 0);
+  const wrongCount = item => Number(item.quizWrongCount || 0);
+
+  // Tier 1: never-quizzed items first (shuffled within the tier).
+  const freshItems = shuffle(askable.filter(item => !isWeakItem(item) && quizItemIsNew(item)), random);
+  const pickedNew = freshItems.slice(0, wanted);
+  if (pickedNew.length >= wanted) {
+    return pickedNew.map(item => item.id);
   }
-  for (const key of ["stale", "weak", "new"]) {
-    const extra = Math.min(wanted - chosen.length, buckets[key].length - taken[key]);
-    if (extra > 0) {
-      chosen.push(...buckets[key].slice(taken[key], taken[key] + extra));
-      taken[key] += extra;
+
+  // Tier 2: recently missed weak items (latest lastQuizWrongAt first).
+  // Shuffle first, then stable-sort so ties keep their random order.
+  const recentWrong = shuffle(askable.filter(isWeakItem), random).sort((a, b) =>
+    wrongStamp(b).localeCompare(wrongStamp(a))
+    || wrongCount(b) - wrongCount(a)
+    || stamp(a).localeCompare(stamp(b))
+  );
+  const pickedWrong = recentWrong.slice(0, wanted - pickedNew.length);
+  if (pickedNew.length + pickedWrong.length >= wanted) {
+    return [...pickedNew, ...pickedWrong].map(item => item.id);
+  }
+
+  // Tier 3: fill remaining slots with 60% lowest correct count + 40% oldest.
+  const remaining = wanted - pickedNew.length - pickedWrong.length;
+  const rest = askable.filter(item => !isWeakItem(item) && !quizItemIsNew(item));
+  const staleQuota = Math.round(remaining * QUIZ_PLAN_QUOTAS.stale);
+  const lowQuota = remaining - staleQuota;
+
+  const byLowCorrect = shuffle(rest, random).sort((a, b) =>
+    correctCount(a) - correctCount(b) || stamp(a).localeCompare(stamp(b))
+  );
+  const byStale = shuffle(rest, random).sort((a, b) =>
+    stamp(a).localeCompare(stamp(b)) || correctCount(a) - correctCount(b)
+  );
+
+  const pickedRest = [];
+  const pickedRestIds = new Set();
+  const takeFrom = (list, limit) => {
+    let taken = 0;
+    for (const item of list) {
+      if (taken >= limit) {
+        break;
+      }
+      if (pickedRestIds.has(item.id)) {
+        continue;
+      }
+      pickedRestIds.add(item.id);
+      pickedRest.push(item);
+      taken += 1;
     }
+  };
+
+  takeFrom(byLowCorrect, lowQuota);
+  takeFrom(byStale, staleQuota);
+  if (pickedRest.length < remaining) {
+    takeFrom(byLowCorrect, remaining - pickedRest.length);
   }
-  return shuffle(chosen, random).map(item => item.id);
+
+  return [...pickedNew, ...pickedWrong, ...shuffle(pickedRest, random)].map(item => item.id);
 }
 
 // Plan candidates for the sentence quizzes: each sentence entry carries the
@@ -480,7 +507,15 @@ export function sentenceQuizPlanCandidates({ items = [], entries = [] } = {}) {
   return sentenceQuizCandidates(entries).map(entry => {
     const item = byTitle.get(entry.title);
     return item
-      ? { id: entry.id, quizCorrectCount: item.quizCorrectCount, quizWrongCount: item.quizWrongCount, quizCorrectStreak: item.quizCorrectStreak, lastQuizzedAt: item.lastQuizzedAt, deletedAt: item.deletedAt }
+      ? {
+          id: entry.id,
+          quizCorrectCount: item.quizCorrectCount,
+          quizWrongCount: item.quizWrongCount,
+          quizCorrectStreak: item.quizCorrectStreak,
+          lastQuizWrongAt: item.lastQuizWrongAt,
+          lastQuizzedAt: item.lastQuizzedAt,
+          deletedAt: item.deletedAt
+        }
       : { id: entry.id };
   });
 }
@@ -498,8 +533,8 @@ export function buildWordReadingStep(item, items = [], random = Math.random) {
   if (!item || item.kind !== "word" || !hasKanji(item.title)) {
     return null;
   }
-  const title = String(item.title || "").trim();
-  const correctAnswer = String(item.reading || "").trim();
+  const title = normalizeQuizAnswer(item.title);
+  const correctAnswer = normalizeQuizAnswer(item.reading);
   if (!correctAnswer || correctAnswer === title) {
     return null;
   }
@@ -507,13 +542,13 @@ export function buildWordReadingStep(item, items = [], random = Math.random) {
     candidate &&
     candidate.kind === "word" &&
     candidate.id !== item.id &&
-    String(candidate.reading || "").trim() &&
-    String(candidate.reading || "").trim() !== correctAnswer
+    normalizeQuizAnswer(candidate.reading) &&
+    normalizeQuizAnswer(candidate.reading) !== correctAnswer
   );
   const kanjiReadings = shuffle(otherWords.filter(candidate => hasKanji(candidate.title)), random)
-    .map(candidate => String(candidate.reading).trim());
+    .map(candidate => normalizeQuizAnswer(candidate.reading));
   const otherReadings = shuffle(otherWords.filter(candidate => !hasKanji(candidate.title)), random)
-    .map(candidate => String(candidate.reading).trim());
+    .map(candidate => normalizeQuizAnswer(candidate.reading));
   const distractors = [...kanjiReadings, ...otherReadings]
     .filter((reading, index, list) => list.indexOf(reading) === index)
     .slice(0, 3);
@@ -598,7 +633,9 @@ export function buildClozeForItem(item, entries = []) {
 }
 
 export function quizCandidates(items = [], kind, { mode = "", entries = [] } = {}) {
-  const base = items.filter(item => item.kind === kind && item.title && item.meaning);
+  const base = items.filter(item =>
+    item.kind === kind && normalizeQuizAnswer(item.title) && normalizeQuizAnswer(item.meaning)
+  );
   if ((kind === "grammar" || kind === "expression") && mode === "cloze") {
     return base.filter(item => Boolean(buildClozeForItem(item, entries)));
   }
@@ -606,7 +643,9 @@ export function quizCandidates(items = [], kind, { mode = "", entries = [] } = {
 }
 
 export function sentenceQuizCandidates(entries = []) {
-  return entries.filter(entry => entry.kind === "sentence" && !entry.parentId && entry.title && entry.meaning);
+  return entries.filter(entry =>
+    entry.kind === "sentence" && !entry.parentId && normalizeQuizAnswer(entry.title) && normalizeQuizAnswer(entry.meaning)
+  );
 }
 
 // Ids a weak-only quiz may ASK about (the wrong-answer choices still come from
@@ -658,7 +697,9 @@ export function quizAvailability({ items = [], entries = [], quizKind, mode = "r
   } else {
     answerTypes = [mode === "meaningToJp" || mode === "meaningToKanji" ? "title" : "meaning"];
   }
-  const distinct = Math.min(...answerTypes.map(type => new Set(candidates.map(item => item[type])).size));
+  const distinct = Math.min(...answerTypes.map(type =>
+    new Set(candidates.map(item => normalizeQuizAnswer(item[type])).filter(Boolean)).size
+  ));
   const poolSize = candidates.length;
   const poolStartable = poolSize >= QUIZ_MIN_CANDIDATES && distinct >= QUIZ_MIN_CANDIDATES;
   const scope = Array.isArray(questionIds) ? new Set(questionIds) : null;
@@ -700,9 +741,22 @@ export function createQuizSession(poolSize, size = QUIZ_SESSION_SIZE) {
   return { index: 0, total: Math.max(0, Math.min(size, poolSize)), correct: 0, missed: [], seenIds: [], finished: false, reviewChanges: { reset: 0, advanced: 0 } };
 }
 
-export function quizMissedEntry(question, selectedAnswer = "") {
-  const { item, answerType, mode, cloze } = question;
-  const base = { id: item.id, item, selectedAnswer: String(selectedAnswer || "") };
+export function quizMissedEntry(question, selectedAnswer = "", details = null) {
+  const { item, answerType, mode, cloze, readingStep } = question;
+  const readingMeta = readingStep && details && typeof details === "object"
+    ? {
+        readingAnswer: readingStep.correctAnswer,
+        readingSelectedAnswer: String(details.readingSelectedAnswer || ""),
+        missedStage: !details.stage1Correct && !details.readingCorrect
+          ? "both"
+          : !details.stage1Correct
+            ? "main"
+            : !details.readingCorrect
+              ? "reading"
+              : "missing"
+      }
+    : {};
+  const base = { id: item.id, item, selectedAnswer: String(selectedAnswer || ""), ...readingMeta };
   if (mode === "cloze" && cloze) {
     return { ...base, prompt: cloze.blanked, answer: question.correctAnswer };
   }
@@ -712,11 +766,11 @@ export function quizMissedEntry(question, selectedAnswer = "") {
   return { ...base, prompt: answerType === "title" ? item.meaning : item.title, answer: question.correctAnswer };
 }
 
-export function recordQuizAnswer(session, question, correct, selectedAnswer = "") {
+export function recordQuizAnswer(session, question, correct, selectedAnswer = "", details = null) {
   return {
     ...session,
     correct: session.correct + (correct ? 1 : 0),
-    missed: correct ? session.missed : [...session.missed, quizMissedEntry(question, selectedAnswer)],
+    missed: correct ? session.missed : [...session.missed, quizMissedEntry(question, selectedAnswer, details)],
     seenIds: session.seenIds.includes(question.item.id) ? session.seenIds : [...session.seenIds, question.item.id]
   };
 }
@@ -781,7 +835,7 @@ export function buildQuizQuestion({
   let cloze = null;
   if (isClozeMode) {
     const candidateCloze = buildClozeForItem(item, entries);
-    const titleChoices = [...new Set(candidates.map(candidate => candidate.title))];
+    const titleChoices = [...new Set(candidates.map(candidate => normalizeQuizAnswer(candidate.title)).filter(Boolean))];
     if (candidateCloze && titleChoices.length >= 4) {
       resolvedMode = "cloze";
       answerType = "title";
@@ -797,14 +851,20 @@ export function buildQuizQuestion({
     answerType = resolvedMode === reverseMode ? "title" : "meaning";
   }
 
-  const uniqueAnswers = [...new Set(candidates.map(candidate => candidate[answerType]))];
+  const uniqueAnswers = [...new Set(candidates.map(candidate => normalizeQuizAnswer(candidate[answerType])).filter(Boolean))];
   if (uniqueAnswers.length < 4) {
     return null;
   }
 
-  const correctAnswer = item[answerType];
-  const distractors = shuffle(candidates.filter(candidate => candidate.id !== item.id && candidate[answerType] !== correctAnswer), random)
-    .map(candidate => candidate[answerType])
+  const correctAnswer = normalizeQuizAnswer(item[answerType]);
+  if (!correctAnswer) {
+    return null;
+  }
+  const distractors = shuffle(
+    candidates.filter(candidate => candidate.id !== item.id && normalizeQuizAnswer(candidate[answerType]) !== correctAnswer),
+    random
+  )
+    .map(candidate => normalizeQuizAnswer(candidate[answerType]))
     .filter((answer, index, list) => answer && list.indexOf(answer) === index)
     .slice(0, 3);
 
@@ -842,7 +902,7 @@ export function buildSentenceQuizQuestion({
 } = {}) {
   const candidates = sentenceQuizCandidates(entries);
   const answerType = mode === "listen" ? "title" : "meaning";
-  const uniqueAnswers = [...new Set(candidates.map(entry => entry[answerType]))];
+  const uniqueAnswers = [...new Set(candidates.map(entry => normalizeQuizAnswer(entry[answerType])).filter(Boolean))];
   if (candidates.length < 4 || uniqueAnswers.length < 4) {
     return null;
   }
@@ -855,9 +915,15 @@ export function buildSentenceQuizQuestion({
   }
   const pool = askableCandidates.filter(entry => entry.id !== excludeItemId && !excludeIds.includes(entry.id));
   const item = (itemId && pool.find(entry => entry.id === itemId)) || randomItem(pool.length ? pool : askableCandidates, random);
-  const correctAnswer = item[answerType];
-  const distractors = shuffle(candidates.filter(candidate => candidate.id !== item.id && candidate[answerType] !== correctAnswer), random)
-    .map(candidate => candidate[answerType])
+  const correctAnswer = normalizeQuizAnswer(item[answerType]);
+  if (!correctAnswer) {
+    return null;
+  }
+  const distractors = shuffle(
+    candidates.filter(candidate => candidate.id !== item.id && normalizeQuizAnswer(candidate[answerType]) !== correctAnswer),
+    random
+  )
+    .map(candidate => normalizeQuizAnswer(candidate[answerType]))
     .filter((answer, index, list) => answer && list.indexOf(answer) === index)
     .slice(0, 3);
 

@@ -30,7 +30,7 @@ function linkedItems(note, items, kind) {
 // same title && meaning rule quizCandidates uses, so every id is in the pool.
 export function noteQuizQuestionIds(note, items, kind) {
   return linkedItems(note, items, kind)
-    .filter(item => item.title && item.meaning)
+    .filter(item => String(item.title ?? "").trim() && String(item.meaning ?? "").trim())
     .map(item => item.id);
 }
 

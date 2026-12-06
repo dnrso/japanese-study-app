@@ -328,7 +328,7 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
       expect(c1.ctx.getWordQuiz().session.missed).toHaveLength(0);
       expect(c1.store.completeReview).toHaveBeenCalledWith([{ id: "w1", review: "내일" }], "2026-12-06");
 
-      // Case 2: step 1 right + step 2 wrong => final correct = false, missed once.
+      // Case 2: step 1 right + step 2 wrong => final correct = false, missed records step-1 and step-2 answers cleanly.
       const c2 = makeCtx();
       startQuiz("word", c2.ctx, { scope: { title: "t", questionIds: ["w1"] } });
       await submitQuizChoice("word", "날씨", c2.ctx);
@@ -340,6 +340,14 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
       expect(c2.ctx.getWordQuiz().result).toMatchObject({ correct: false, stage1Correct: true, readingCorrect: false });
       expect(c2.ctx.getWordQuiz().session.correct).toBe(0);
       expect(c2.ctx.getWordQuiz().session.missed).toHaveLength(1);
+      expect(c2.ctx.getWordQuiz().session.missed[0]).toMatchObject({
+        id: "w1",
+        answer: "날씨",
+        selectedAnswer: "날씨",
+        readingAnswer: "てんき",
+        readingSelectedAnswer: "がっこう",
+        missedStage: "reading"
+      });
 
       // Case 3: step 1 wrong + step 2 right => still advances to step 2, final correct = false.
       const c3 = makeCtx();
@@ -356,6 +364,52 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
       expect(c3.ctx.getWordQuiz().result).toMatchObject({ correct: false, stage1Correct: false, readingCorrect: true });
       expect(c3.ctx.getWordQuiz().session.correct).toBe(0);
       expect(c3.ctx.getWordQuiz().session.missed).toHaveLength(1);
+      expect(c3.ctx.getWordQuiz().session.missed[0]).toMatchObject({
+        id: "w1",
+        answer: "날씨",
+        selectedAnswer: "학교",
+        readingAnswer: "てんき",
+        readingSelectedAnswer: "てんき",
+        missedStage: "main"
+      });
+
+      // Case 3b: step 1 wrong + step 2 wrong => missedStage is "both".
+      const c3b = makeCtx();
+      startQuiz("word", c3b.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      await submitQuizChoice("word", "학교", c3b.ctx);
+      await submitQuizChoice("word", "がっこう", c3b.ctx);
+      expect(c3b.ctx.getWordQuiz().session.missed[0]).toMatchObject({
+        id: "w1",
+        answer: "날씨",
+        selectedAnswer: "학교",
+        readingAnswer: "てんき",
+        readingSelectedAnswer: "がっこう",
+        missedStage: "both"
+      });
+
+      // Case 3c: item deleted before step 2 completes => response.result.missing forces correct = false and skips review update.
+      const c3c = makeCtx();
+      startQuiz("word", c3c.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      await submitQuizChoice("word", "날씨", c3c.ctx);
+      c3c.store.submitWordQuizAnswer.mockResolvedValueOnce({
+        state: { items: wordItems.filter(item => item.id !== "w1"), allDailyEntries: [] },
+        result: { correct: false, missing: true }
+      });
+      await submitQuizChoice("word", "てんき", c3c.ctx);
+      expect(c3c.ctx.getWordQuiz().result).toMatchObject({ correct: false, missing: true, stage1Correct: true, readingCorrect: true });
+      expect(c3c.ctx.getWordQuiz().session.correct).toBe(0);
+      expect(c3c.ctx.getWordQuiz().session.missed[0]).toMatchObject({
+        id: "w1",
+        missedStage: "missing"
+      });
+      expect(c3c.store.completeReview).not.toHaveBeenCalled();
+      expect(c3c.store.updateItemReview).not.toHaveBeenCalled();
+      const missingHtml = renderWordQuizPage({
+        quiz: c3c.ctx.getWordQuiz(),
+        helpers
+      }).html.wordQuizPanel;
+      expect(missingHtml).toContain("삭제된 항목입니다");
+      expect(missingHtml).not.toContain("✓ 정답입니다");
 
       // Case 4: kana-only word finishes in 1 step and nextQuizQuestion resets stage to "main".
       const c4 = makeCtx();
@@ -560,5 +614,46 @@ describe("missed-only quiz retry", () => {
     }).html.wordQuizPanel;
     expect(retryRunningHtml).toContain("오답 복습");
     expect(retryRunningHtml).toContain("2문제");
+  });
+});
+
+describe("quiz answer whitespace normalization", () => {
+  it("trims whitespace consistently across availability, distractor deduplication and sentence questions", () => {
+    const paddedWords = [
+      { id: "w1", kind: "word", title: " 天気 ", meaning: " 날씨 " },
+      { id: "w2", kind: "word", title: "天気", meaning: "날씨" },
+      { id: "w3", kind: "word", title: "学校", meaning: "학교" },
+      { id: "w4", kind: "word", title: "先生", meaning: "선생님" },
+      { id: "w5", kind: "word", title: "   ", meaning: "공백 제목" }
+    ];
+    // w5 has whitespace-only title -> excluded; w1 and w2 normalize to the same title & meaning -> only 3 distinct answers
+    const avail = core.quizAvailability({ items: paddedWords, quizKind: "word", mode: "jpToMeaning" });
+    expect(avail).toMatchObject({ poolSize: 4, distinctCount: 3, canStart: false, reason: "distinct" });
+
+    const withFourth = [...paddedWords, { id: "w6", kind: "word", title: "電車", meaning: "전철" }];
+    const q = core.buildQuizQuestion({
+      items: withFourth,
+      kind: "word",
+      mode: "jpToMeaning",
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "w1"
+    });
+    expect(q.correctAnswer).toBe("날씨");
+    expect(q.choices).toHaveLength(4);
+    expect(new Set(q.choices).size).toBe(4);
+    expect(q.choices.filter(choice => choice === "날씨")).toHaveLength(1);
+
+    const paddedSentences = [
+      { id: "s1", kind: "sentence", title: " 文1 ", meaning: " 해석1 " },
+      { id: "s2", kind: "sentence", title: "文1", meaning: "해석1" },
+      { id: "s3", kind: "sentence", title: "文2", meaning: "해석2" },
+      { id: "s4", kind: "sentence", title: "文3", meaning: "해석3" },
+      { id: "s5", kind: "sentence", title: "文4", meaning: "해석4" }
+    ];
+    const sq = core.buildSentenceQuizQuestion({ entries: paddedSentences, mode: "meaning", itemId: "s1" });
+    expect(sq.correctAnswer).toBe("해석1");
+    expect(sq.choices).toHaveLength(4);
+    expect(new Set(sq.choices).size).toBe(4);
   });
 });

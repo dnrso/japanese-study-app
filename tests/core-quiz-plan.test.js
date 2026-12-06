@@ -17,76 +17,117 @@ function seeded(seed = 1) {
 
 const stamp = n => `2026-01-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 const fresh = id => ({ id });
-const weak = (id, wrong = 1, at = 5) => ({ id, quizWrongCount: wrong, quizCorrectStreak: 0, lastQuizzedAt: stamp(at) });
-const stale = (id, at) => ({ id, quizCorrectCount: 3, quizCorrectStreak: 3, lastQuizzedAt: stamp(at) });
+const weak = (id, wrong = 1, at = 5, wrongAt = at) => ({
+  id,
+  quizWrongCount: wrong,
+  quizCorrectStreak: 0,
+  lastQuizWrongAt: wrongAt ? stamp(wrongAt) : "",
+  lastQuizzedAt: stamp(at)
+});
+const quizzed = (id, correct = 3, at = 10) => ({
+  id,
+  quizCorrectCount: correct,
+  quizCorrectStreak: correct,
+  lastQuizzedAt: stamp(at)
+});
 const many = (count, make, prefix) => Array.from({ length: count }, (_, i) => make(`${prefix}${i}`, i + 1));
 const bucketOf = id => id[0];
 
 describe("planQuizQuestionIds", () => {
-  it("splits 10 as 4 weak / 3 new / 3 stale when every bucket is plentiful", () => {
+  it("picks never-quizzed (new) items first up to size, shuffled within the tier", () => {
     const candidates = [
-      ...many(8, (id, i) => weak(id, 1, i), "w"),
-      ...many(8, id => fresh(id), "n"),
-      ...many(8, (id, i) => stale(id, i), "s")
+      ...many(12, id => fresh(id), "n"),
+      ...many(6, (id, i) => weak(id, 1, i), "w"),
+      ...many(6, (id, i) => quizzed(id, 5, i), "s")
     ];
     const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(3) });
     expect(plan).toHaveLength(10);
-    expect(plan.filter(id => bucketOf(id) === "w")).toHaveLength(4);
-    expect(plan.filter(id => bucketOf(id) === "n")).toHaveLength(3);
-    expect(plan.filter(id => bucketOf(id) === "s")).toHaveLength(3);
+    expect(plan.every(id => bucketOf(id) === "n")).toBe(true);
+    // Shuffled, not always original registration order.
+    const orders = new Set([1, 2, 3, 4].map(s => planQuizQuestionIds({ candidates, size: 10, random: seeded(s) }).join(",")));
+    expect(orders.size).toBeGreaterThan(1);
   });
 
-  it("gives rounding remainders to weak first, then stale", () => {
+  it("places new first, then recently wrong weak items ordered by latest lastQuizWrongAt", () => {
     const candidates = [
-      ...many(30, (id, i) => weak(id, 1, i), "w"),
-      ...many(30, id => fresh(id), "n"),
-      ...many(30, (id, i) => stale(id, i), "s")
+      fresh("n0"),
+      fresh("n1"),
+      weak("w-old", 3, 2, 2),
+      weak("w-mid", 1, 5, 5),
+      weak("w-latest", 1, 9, 9),
+      weak("w-tie-high", 4, 7, 7),
+      weak("w-tie-low", 1, 7, 7),
+      ...many(10, (id, i) => quizzed(id, 4, i), "s")
     ];
-    const count = (size, letter) => planQuizQuestionIds({ candidates, size, random: seeded(1) }).filter(id => bucketOf(id) === letter).length;
-    // 5 -> floor 2/1/1, remainder 1 -> weak
-    expect([count(5, "w"), count(5, "n"), count(5, "s")]).toEqual([3, 1, 1]);
-    // 6 -> 2/1/1, remainder 2 -> weak, stale
-    expect([count(6, "w"), count(6, "n"), count(6, "s")]).toEqual([3, 1, 2]);
-    // 20 -> 8/6/6, 50 -> 20/15/15
-    expect([count(20, "w"), count(20, "n"), count(20, "s")]).toEqual([8, 6, 6]);
-    expect([count(50, "w"), count(50, "n"), count(50, "s")]).toEqual([20, 15, 15]);
+    // size 5: 2 new first, then 3 most recently wrong (day 9, then day 7 higher wrongCount, then day 7 lower wrongCount)
+    const plan = planQuizQuestionIds({ candidates, size: 5, random: seeded(1) });
+    expect(plan.slice(0, 2).sort()).toEqual(["n0", "n1"]);
+    expect(plan.slice(2)).toEqual(["w-latest", "w-tie-high", "w-tie-low"]);
   });
 
-  it("still asks older items when many new items exist", () => {
+  it("fills remaining slots with 40% oldest and 60% lowest correct count when no new/weak items remain", () => {
+    // 10 old high-correct items (days 1..10, correct 8) and 10 recent low-correct items (days 11..20, correct 1)
+    const oldHigh = Array.from({ length: 10 }, (_, i) => quizzed(`s${i}`, 8, i + 1));
+    const recentLow = Array.from({ length: 10 }, (_, i) => quizzed(`l${i}`, 1, i + 11));
+    const candidates = [...oldHigh, ...recentLow];
+
+    const plan10 = planQuizQuestionIds({ candidates, size: 10, random: seeded(4) });
+    expect(plan10).toHaveLength(10);
+    expect(plan10.filter(id => bucketOf(id) === "s")).toHaveLength(4);
+    expect(plan10.filter(id => bucketOf(id) === "l")).toHaveLength(6);
+    // The 4 oldest items (s0..s3) and 6 lowest-correct oldest-tied items (l0..l5) are chosen.
+    expect(plan10.filter(id => bucketOf(id) === "s").sort()).toEqual(["s0", "s1", "s2", "s3"]);
+    expect(plan10.filter(id => bucketOf(id) === "l").sort()).toEqual(["l0", "l1", "l2", "l3", "l4", "l5"]);
+
+    // Rounding checks: 5 -> 2 stale / 3 low, 7 -> 3 stale / 4 low, 20 -> 8/12 (limited by 10 each -> 10/10)
+    const count = (size, letter) => planQuizQuestionIds({ candidates, size, random: seeded(2) }).filter(id => bucketOf(id) === letter).length;
+    expect([count(5, "s"), count(5, "l")]).toEqual([2, 3]);
+    expect([count(7, "s"), count(7, "l")]).toEqual([3, 4]);
+  });
+
+  it("chains all 3 tiers (new -> recent wrong -> 40% stale / 60% low-correct) in one session", () => {
     const candidates = [
-      ...many(40, id => fresh(id), "n"),
-      ...many(3, (id, i) => stale(id, i), "s"),
-      ...many(2, (id, i) => weak(id, 1, i), "w")
+      fresh("n0"),
+      fresh("n1"),
+      weak("w0", 1, 3, 3),
+      weak("w1", 2, 8, 8),
+      weak("w2", 1, 6, 6),
+      ...Array.from({ length: 6 }, (_, i) => quizzed(`s${i}`, 10, i + 1)),
+      ...Array.from({ length: 6 }, (_, i) => quizzed(`l${i}`, 1, i + 15))
     ];
-    const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(7) });
+    // size 10: 2 new + 3 recent wrong (w1, w2, w0) + 5 remaining (2 stale + 3 low-correct, shuffled together)
+    const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(6) });
     expect(plan).toHaveLength(10);
-    expect(plan.filter(id => bucketOf(id) === "s")).toHaveLength(3);
-    expect(plan.filter(id => bucketOf(id) === "w")).toHaveLength(2);
-    // the shortfall of weak (4 -> 2) goes to stale first (already exhausted), then new
-    expect(plan.filter(id => bucketOf(id) === "n")).toHaveLength(5);
+    expect(plan.slice(0, 2).sort()).toEqual(["n0", "n1"]);
+    expect(plan.slice(2, 5)).toEqual(["w1", "w2", "w0"]);
+    const tail = plan.slice(5);
+    expect(tail.filter(id => bucketOf(id) === "s").sort()).toEqual(["s0", "s1"]);
+    expect(tail.filter(id => bucketOf(id) === "l").sort()).toEqual(["l0", "l1", "l2"]);
   });
 
-  it("redistributes a short bucket to stale, then weak, then new", () => {
-    // no weak items: 4 weak quota -> stale first
-    const noWeak = [...many(10, id => fresh(id), "n"), ...many(10, (id, i) => stale(id, i), "s")];
-    const a = planQuizQuestionIds({ candidates: noWeak, size: 10, random: seeded(2) });
-    expect(a.filter(id => bucketOf(id) === "s")).toHaveLength(7);
-    expect(a.filter(id => bucketOf(id) === "n")).toHaveLength(3);
-    // no weak, only 4 stale: remaining shortfall goes to new
-    const fewStale = [...many(10, id => fresh(id), "n"), ...many(4, (id, i) => stale(id, i), "s")];
-    const b = planQuizQuestionIds({ candidates: fewStale, size: 10, random: seeded(2) });
-    expect(b.filter(id => bucketOf(id) === "s")).toHaveLength(4);
-    expect(b.filter(id => bucketOf(id) === "n")).toHaveLength(6);
-    // no stale, new short: stale quota -> weak
-    const c = planQuizQuestionIds({ candidates: [...many(10, (id, i) => weak(id, 1, i), "w"), ...many(1, id => fresh(id), "n")], size: 10, random: seeded(2) });
-    expect(c.filter(id => bucketOf(id) === "w")).toHaveLength(9);
-    expect(c.filter(id => bucketOf(id) === "n")).toHaveLength(1);
+  it("dedupes overlapping low-correct and stale candidates cleanly so 40/60 still picks distinct items", () => {
+    const candidates = [
+      // Both lowest correct (1) and oldest (days 1..4)
+      ...Array.from({ length: 4 }, (_, i) => quizzed(`a${i}`, 1, i + 1)),
+      // Low correct (1) but recent (days 15..20)
+      ...Array.from({ length: 6 }, (_, i) => quizzed(`b${i}`, 1, i + 15)),
+      // High correct (10) and fairly old (days 5..10)
+      ...Array.from({ length: 6 }, (_, i) => quizzed(`c${i}`, 10, i + 5))
+    ];
+    const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(5) });
+    expect(new Set(plan).size).toBe(10);
+    // Low-correct (6) picks a0..a3 + b0..b1; stale (4) skips already picked a0..a3 and picks c0..c3.
+    expect(plan.filter(id => bucketOf(id) === "a").sort()).toEqual(["a0", "a1", "a2", "a3"]);
+    expect(plan.filter(id => bucketOf(id) === "b").sort()).toEqual(["b0", "b1"]);
+    expect(plan.filter(id => bucketOf(id) === "c").sort()).toEqual(["c0", "c1", "c2", "c3"]);
   });
 
   it("returns every askable id when size exceeds the pool", () => {
-    const candidates = [weak("w0"), fresh("n0"), stale("s0", 1), stale("s1", 2)];
+    const candidates = [weak("w0"), fresh("n0"), quizzed("s0", 2, 1), quizzed("s1", 4, 2)];
     const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(4) });
     expect([...plan].sort()).toEqual(["n0", "s0", "s1", "w0"]);
+    expect(plan[0]).toBe("n0");
+    expect(plan[1]).toBe("w0");
   });
 
   it("returns an empty plan for empty input or size 0", () => {
@@ -99,47 +140,21 @@ describe("planQuizQuestionIds", () => {
     const questionIds = ["w0", "w1", "w2", "n0"];
     const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(5), questionIds });
     expect([...plan].sort()).toEqual(["n0", "w0", "w1", "w2"]);
+    expect(plan[0]).toBe("n0");
     expect(planQuizQuestionIds({ candidates, size: 10, questionIds: [] })).toEqual([]);
   });
 
-  it("picks the oldest stale items first", () => {
-    const candidates = [
-      ...many(10, (id, i) => stale(id, i + 1), "s"), // s0 oldest ... s9 newest
-      ...many(10, id => fresh(id), "n")
-    ];
-    // 10 -> 4 weak (none) + 3 new + 3 stale; weak shortfall goes to stale -> 7 oldest stale
-    const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(9) });
-    const staleIds = plan.filter(id => bucketOf(id) === "s").sort();
-    expect(staleIds).toEqual(["s0", "s1", "s2", "s3", "s4", "s5", "s6"]);
-  });
-
-  it("orders weak by wrong count, then older lastQuizzedAt", () => {
-    const candidates = [
-      weak("w-low-old", 1, 1),
-      weak("w-high-new", 3, 9),
-      weak("w-high-old", 3, 2),
-      weak("w-mid", 2, 5),
-      ...many(20, id => fresh(id), "n"),
-      ...many(20, (id, i) => stale(id, i), "s")
-    ];
-    // size 10 -> 4 weak quota: all four weak items
-    expect(planQuizQuestionIds({ candidates, size: 10, random: seeded(1) }).filter(id => id.startsWith("w-")).sort())
-      .toEqual(["w-high-new", "w-high-old", "w-low-old", "w-mid"]);
-    // size 5 -> weak quota 3: the three highest in order (3,3 by age, then 2)
-    const plan = planQuizQuestionIds({ candidates, size: 5, random: seeded(1) });
-    expect(plan.filter(id => id.startsWith("w-")).sort()).toEqual(["w-high-new", "w-high-old", "w-mid"]);
-  });
-
-  it("does not treat recovered items (2 correct in a row) as weak", () => {
-    const recovered = { id: "r", quizWrongCount: 1, quizCorrectCount: 2, quizCorrectStreak: 2, lastQuizzedAt: stamp(1) };
-    const candidates = [recovered, ...many(10, id => fresh(id), "n")];
-    // only stale/new exist; recovered is stale and, as the oldest stale, is always planned
-    const plan = planQuizQuestionIds({ candidates, size: 10, random: seeded(8) });
-    expect(plan).toContain("r");
+  it("does not treat recovered items (2 correct in a row) as recent wrong", () => {
+    const recovered = { id: "r", quizWrongCount: 1, quizCorrectCount: 2, quizCorrectStreak: 2, lastQuizWrongAt: stamp(20), lastQuizzedAt: stamp(20) };
+    const activeWeak = weak("w0", 1, 5, 5);
+    const candidates = [recovered, activeWeak, ...Array.from({ length: 4 }, (_, i) => quizzed(`s${i}`, 5, i + 1))];
+    const plan = planQuizQuestionIds({ candidates, size: 3, random: seeded(8) });
+    // Active weak comes before the 3rd tier (where recovered competes with low/stale).
+    expect(plan[0]).toBe("w0");
   });
 
   it("never duplicates ids (even with duplicate candidates) and is deterministic", () => {
-    const candidates = [...many(12, id => fresh(id), "n"), ...many(12, (id, i) => stale(id, i), "s"), fresh("n0")];
+    const candidates = [...many(12, id => fresh(id), "n"), ...many(12, (id, i) => quizzed(id, 3, i), "s"), fresh("n0")];
     const a = planQuizQuestionIds({ candidates, size: 10, random: seeded(11) });
     const b = planQuizQuestionIds({ candidates, size: 10, random: seeded(11) });
     expect(a).toEqual(b);
@@ -149,18 +164,17 @@ describe("planQuizQuestionIds", () => {
     expect(c).toHaveLength(24);
   });
 
-  it("interleaves buckets rather than asking them in bucket order", () => {
+  it("shuffles the 40% stale / 60% low-correct tier together rather than keeping them grouped", () => {
     const candidates = [
-      ...many(10, (id, i) => weak(id, 1, i), "w"),
-      ...many(10, id => fresh(id), "n"),
-      ...many(10, (id, i) => stale(id, i), "s")
+      ...Array.from({ length: 10 }, (_, i) => quizzed(`s${i}`, 10, i + 1)),
+      ...Array.from({ length: 10 }, (_, i) => quizzed(`l${i}`, 1, i + 15))
     ];
     const orders = new Set();
     for (let seed = 1; seed <= 5; seed += 1) {
       orders.add(planQuizQuestionIds({ candidates, size: 10, random: seeded(seed) }).map(bucketOf).join(""));
     }
     expect(orders.size).toBeGreaterThan(1);
-    expect([...orders].some(order => order !== "wwwwnnnsss")).toBe(true);
+    expect([...orders].some(order => order !== "llllllssss" && order !== "ssssllllll")).toBe(true);
   });
 });
 
@@ -194,21 +208,25 @@ describe("buildQuizQuestion itemId", () => {
 describe("sentence quiz planning", () => {
   const entries = [1, 2, 3, 4, 5, 6].map(n => ({ id: `e${n}`, kind: "sentence", title: `文${n}`, meaning: `문장${n}` }));
   const items = [
-    { id: "i1", kind: "sentence", title: "文1", meaning: "문장1", quizWrongCount: 2, quizCorrectStreak: 0, lastQuizzedAt: stamp(1) },
+    { id: "i1", kind: "sentence", title: "文1", meaning: "문장1", quizWrongCount: 2, quizCorrectStreak: 0, lastQuizWrongAt: stamp(5), lastQuizzedAt: stamp(5) },
     { id: "i2", kind: "sentence", title: "文2", meaning: "문장2", quizCorrectCount: 4, quizCorrectStreak: 4, lastQuizzedAt: stamp(2) }
   ];
 
-  it("maps entries to registered sentence item stats; unregistered entries are new", () => {
+  it("maps entries to registered sentence item stats including lastQuizWrongAt; unregistered entries are new", () => {
     const candidates = sentenceQuizPlanCandidates({ items, entries });
     expect(candidates.map(c => c.id)).toEqual(["e1", "e2", "e3", "e4", "e5", "e6"]);
-    expect(candidates[0]).toMatchObject({ quizWrongCount: 2 });
+    expect(candidates[0]).toMatchObject({ quizWrongCount: 2, lastQuizWrongAt: stamp(5) });
     expect(candidates[2]).toEqual({ id: "e3" });
     const plan = planQuizQuestionIds({ candidates, size: 6, random: seeded(2) });
     expect([...plan].sort()).toEqual(["e1", "e2", "e3", "e4", "e5", "e6"]);
-    // size 5: weak e1 (quota 3 > 1), stale e2 gets shortfall; both appear despite 4 new entries
+    // 4 new entries first (e3..e6), then recent wrong (e1), then remaining (e2)
+    expect(plan.slice(0, 4).sort()).toEqual(["e3", "e4", "e5", "e6"]);
+    expect(plan[4]).toBe("e1");
+    expect(plan[5]).toBe("e2");
+    // size 5: all 4 new entries + recent wrong e1
     const small = planQuizQuestionIds({ candidates, size: 5, random: seeded(2) });
-    expect(small).toContain("e1");
-    expect(small).toContain("e2");
+    expect(small.slice(0, 4).sort()).toEqual(["e3", "e4", "e5", "e6"]);
+    expect(small[4]).toBe("e1");
   });
 
   it("asks the planned entry via itemId", () => {

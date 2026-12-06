@@ -327,7 +327,8 @@ export async function submitSentenceQuizChoice(selectedAnswer, ctx) {
   }
   answerInFlight = true;
   try {
-    const correct = selectedAnswer === quiz.question.correctAnswer;
+    const normalizedSelected = core.normalizeQuizAnswer(selectedAnswer);
+    const correct = normalizedSelected === core.normalizeQuizAnswer(quiz.question.correctAnswer);
     const reviewItem = sentenceReviewItem(quiz.question.item, ctx);
     if (reviewItem) {
       ctx.setState(await ctx.store.recordQuizItemStat({ itemId: reviewItem.id, correct, studyDate: ctx.selectedDate }));
@@ -339,9 +340,9 @@ export async function submitSentenceQuizChoice(selectedAnswer, ctx) {
     ctx.setSentenceQuiz({
       ...quiz,
       answered: true,
-      selectedAnswer,
+      selectedAnswer: normalizedSelected,
       result: { correct, correctAnswer: quiz.question.correctAnswer },
-      session: core.recordQuizReviewChange(core.recordQuizAnswer(quiz.session, quiz.question, correct, selectedAnswer), action)
+      session: core.recordQuizReviewChange(core.recordQuizAnswer(quiz.session, quiz.question, correct, normalizedSelected), action)
     });
     ctx.renderAll();
   } finally {
@@ -358,15 +359,16 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
 
   const hasReadingStep = kind === "word" && Boolean(quiz.question.readingStep);
   const currentStage = quiz.stage || "main";
+  const normalizedSelected = core.normalizeQuizAnswer(selectedAnswer);
 
   // Step 1 of a 2-step kanji word: record step 1 locally and immediately show
   // step 2 (reading) before submitting the combined outcome once.
   if (hasReadingStep && currentStage === "main") {
-    const stage1Correct = selectedAnswer === quiz.question.correctAnswer;
+    const stage1Correct = normalizedSelected === core.normalizeQuizAnswer(quiz.question.correctAnswer);
     targetSlot.set({
       ...quiz,
       stage: "reading",
-      selectedAnswer,
+      selectedAnswer: normalizedSelected,
       stage1Correct,
       readingSelectedAnswer: "",
       readingCorrect: null
@@ -379,7 +381,7 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
   try {
     const isReadingFinish = hasReadingStep && currentStage === "reading";
     const readingCorrect = isReadingFinish
-      ? selectedAnswer === quiz.question.readingStep.correctAnswer
+      ? normalizedSelected === core.normalizeQuizAnswer(quiz.question.readingStep.correctAnswer)
       : null;
     // For 2-step kanji words, both steps must be correct. When step 1 was right
     // and step 2 was wrong, submit the reading answer so storage evaluates false;
@@ -389,7 +391,7 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
       : quiz.question.answerType;
     const submitSelectedAnswer = isReadingFinish && !quiz.stage1Correct
       ? quiz.selectedAnswer
-      : selectedAnswer;
+      : normalizedSelected;
 
     const response = await ctx.store.submitWordQuizAnswer({
       quizKind: kind,
@@ -399,11 +401,14 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
       studyDate: ctx.selectedDate
     });
     ctx.setState(response.state);
-    const correct = isReadingFinish
-      ? Boolean(quiz.stage1Correct) && Boolean(readingCorrect)
-      : Boolean(response.result?.correct);
+    const missing = Boolean(response.result?.missing);
+    const correct = missing
+      ? false
+      : isReadingFinish
+        ? Boolean(quiz.stage1Correct) && Boolean(readingCorrect) && Boolean(response.result?.correct)
+        : Boolean(response.result?.correct);
     const savedItem = response.state.items.find(candidate => candidate.id === quiz.question.item.id);
-    const action = await applyQuizReview(response.result?.missing ? null : savedItem, correct, ctx);
+    const action = await applyQuizReview(missing ? null : savedItem, correct, ctx);
     const current = targetSlot.get();
     if (current.question !== quiz.question) {
       // The run was exited/restarted while the answer was being saved.
@@ -420,16 +425,24 @@ export async function submitQuizChoice(kind, selectedAnswer, ctx) {
           readingCorrect: Boolean(readingCorrect)
         }
       : response.result;
+    const mainSelectedAnswer = isReadingFinish ? quiz.selectedAnswer : normalizedSelected;
+    const missedDetails = isReadingFinish
+      ? {
+          stage1Correct: Boolean(quiz.stage1Correct),
+          readingCorrect: Boolean(readingCorrect),
+          readingSelectedAnswer: normalizedSelected
+        }
+      : null;
     const nextQuiz = {
       ...quiz,
       question,
       answered: true,
-      selectedAnswer: isReadingFinish ? quiz.selectedAnswer : selectedAnswer,
-      readingSelectedAnswer: isReadingFinish ? selectedAnswer : "",
+      selectedAnswer: mainSelectedAnswer,
+      readingSelectedAnswer: isReadingFinish ? normalizedSelected : "",
       readingCorrect,
       result,
       session: core.recordQuizReviewChange(
-        core.recordQuizAnswer(quiz.session, question, correct, submitSelectedAnswer),
+        core.recordQuizAnswer(quiz.session, question, correct, mainSelectedAnswer, missedDetails),
         action
       )
     };
