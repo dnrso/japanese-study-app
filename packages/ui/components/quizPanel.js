@@ -22,7 +22,9 @@ export function quizPanel({ quiz, family, title, promptText, promptHtml, cumulat
     return { hidden: false, html: scopeLine + quizResult({ session: quiz.session, title, restartKind, itemById, missedCard, missedListClass, showReviewChanges, scope }, helpers) };
   }
 
-  const { item, choices } = quiz.question;
+  const { item } = quiz.question;
+  const isReadingStage = Boolean(quiz.question.readingStep && quiz.stage === "reading");
+  const choices = isReadingStage ? quiz.question.readingStep.choices : quiz.question.choices;
   const { session } = quiz;
   const label = promptText(quiz.question, quiz);
   const answeredCount = session.index + (quiz.answered ? 1 : 0);
@@ -59,10 +61,15 @@ function scopeLabel(scope, { escapeHtml }) {
 }
 
 function quizChoice(choice, index, quiz, choiceAttribute, { escapeHtml, highlight }) {
-  const isSelected = quiz.selectedAnswer === choice;
-  const isCorrect = quiz.answered && choice === quiz.question.correctAnswer;
+  const isReadingStage = Boolean(quiz.question.readingStep && quiz.stage === "reading");
+  const selected = isReadingStage ? quiz.readingSelectedAnswer : quiz.selectedAnswer;
+  const correctAnswer = isReadingStage ? quiz.question.readingStep.correctAnswer : quiz.question.correctAnswer;
+  const isSelected = selected === choice;
+  const isCorrect = quiz.answered && choice === correctAnswer;
   const isWrong = quiz.answered && isSelected && !isCorrect;
-  const choiceLang = quiz.question.answerType === "title" || quiz.question.answerType === "reading" ? ' lang="ja"' : "";
+  const choiceLang = isReadingStage || quiz.question.answerType === "title" || quiz.question.answerType === "reading"
+    ? ' lang="ja"'
+    : "";
   return `
     <button class="word-quiz-choice ${isCorrect ? "correct" : ""} ${isWrong ? "wrong" : ""}" type="button" ${choiceAttribute}="${escapeHtml(choice)}" ${quiz.answered ? "disabled" : ""}>
       <span class="word-quiz-choice-index" aria-hidden="true">${index + 1}</span>
@@ -77,9 +84,22 @@ function quizFeedback(quiz, family) {
   }
   const correct = Boolean(quiz.result?.correct);
   const last = quiz.session.index + 1 >= quiz.session.total;
+  let heading = correct ? "✓ 정답입니다" : "✕ 오답입니다";
+  if (quiz.question?.readingStep && typeof quiz.result?.stage1Correct === "boolean") {
+    const step1Name = quiz.question.answerType === "title" ? "단어" : "뜻";
+    if (quiz.result.stage1Correct && quiz.result.readingCorrect) {
+      heading = `✓ 정답입니다 (${step1Name}·읽기 모두 정답)`;
+    } else if (quiz.result.stage1Correct) {
+      heading = `✕ 오답입니다 (${step1Name} 정답 · 읽기 오답)`;
+    } else if (quiz.result.readingCorrect) {
+      heading = `✕ 오답입니다 (${step1Name} 오답 · 읽기 정답)`;
+    } else {
+      heading = `✕ 오답입니다 (${step1Name}·읽기 모두 오답)`;
+    }
+  }
   return `
     <div class="word-quiz-feedback ${correct ? "correct" : "wrong"}" role="status">
-      <strong>${correct ? "✓ 정답입니다" : "✕ 오답입니다"}</strong>
+      <strong>${heading}</strong>
       <button class="primary-btn" type="button" data-quiz-next="${family}">${last ? "결과 보기" : "다음 문제"}</button>
     </div>
   `;

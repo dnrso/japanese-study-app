@@ -46,17 +46,35 @@ export function renderWordQuizPage({ quiz, itemById = () => null, reviewOptions 
     itemById,
     missedListClass: "cards study-card-grid",
     missedCard: item => noteCard(item, reviewOptions, helpers, { showKind: false }),
-    promptText: question => question.answerType === "title" ? "뜻" : question.answerType === "reading" ? "읽기 고르기" : "일본어",
+    promptText: (question, currentQuiz) => {
+      if (question.readingStep) {
+        if (currentQuiz.stage === "reading") {
+          return "2/2단계 · 읽기 고르기";
+        }
+        return question.answerType === "title" ? "1/2단계 · 일본어 고르기" : "1/2단계 · 뜻 고르기";
+      }
+      return question.answerType === "title" ? "뜻" : "일본어";
+    },
     promptHtml: (question, currentQuiz) => {
+      if (question.readingStep && currentQuiz.stage === "reading") {
+        const step1Name = question.answerType === "title" ? "단어" : "뜻";
+        const answerLang = question.answerType === "title" ? ' lang="ja"' : "";
+        const summary = currentQuiz.stage1Correct
+          ? `<p class="quiz-step-summary is-correct">✓ 1단계(${step1Name}) 정답 · <span${answerLang}>${helpers.highlight(question.correctAnswer)}</span></p>`
+          : `<p class="quiz-step-summary is-wrong">✕ 1단계(${step1Name}) 오답 · 정답: <span${answerLang}>${helpers.highlight(question.correctAnswer)}</span></p>`;
+        const speaker = currentQuiz.answered ? speakerButton(question.item.title, helpers) : "";
+        const resolved = currentQuiz.answered
+          ? `<p class="quiz-step-resolved"><span lang="ja">${helpers.highlight(question.item.reading)}</span> · ${helpers.highlight(question.item.meaning)}</p>`
+          : "";
+        return `${summary}<h3>${speaker}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${resolved}`;
+      }
       if (question.answerType === "title") {
         return `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
       }
-      if (question.answerType === "reading") {
-        const speaker = currentQuiz.answered ? speakerButton(question.item.title, helpers) : "";
-        const meaning = currentQuiz.answered && question.item.meaning
-          ? `<p>${helpers.highlight(question.item.meaning)}</p>`
-          : "";
-        return `<h3>${speaker}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${meaning}`;
+      // When a follow-up reading step is pending, hide both the reading and
+      // the speaker button in step 1 so step 2 is never spoiled.
+      if (question.readingStep) {
+        return `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>`;
       }
       const showReading = Boolean(question.item.reading) && (!hideReading || currentQuiz.answered);
       return `<h3>${speakerButton(question.item.title, helpers)}<span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${showReading ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>` : ""}`;
@@ -79,16 +97,10 @@ export function renderKanjiQuizPage({ quiz, itemById = () => null, reviewOptions
     itemById,
     missedListClass: "kanji-grid",
     missedCard: item => kanjiCard(item, { reviewOptions, wordsFor, wordLimit, helpers }),
-    promptText: question => question.answerType === "title" ? "뜻" : question.answerType === "reading" ? "한자 읽기" : "한자",
+    promptText: question => question.answerType === "title" ? "뜻" : "한자",
     promptHtml: (question, currentQuiz) => {
       if (question.answerType === "title") {
         return `<h3><span>${helpers.highlight(question.item.meaning)}</span></h3>`;
-      }
-      if (question.answerType === "reading") {
-        const meaning = currentQuiz.answered && question.item.meaning
-          ? `<p>${helpers.highlight(question.item.meaning)}</p>`
-          : "";
-        return `<h3><span lang="ja">${helpers.highlight(question.item.title)}</span></h3>${meaning}`;
       }
       const reading = currentQuiz.answered && question.item.reading
         ? `<p lang="ja">${helpers.highlight(question.item.reading)}</p>`

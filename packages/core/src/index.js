@@ -485,23 +485,45 @@ export function sentenceQuizPlanCandidates({ items = [], entries = [] } = {}) {
   });
 }
 
-export function isReadingQuizMode(mode) {
-  return mode === "jpToReading" || mode === "kanjiToReading";
+export const KANJI_CHAR_REGEX = /[一-龯々〆ヵヶ]/u;
+
+export function hasKanji(value) {
+  return KANJI_CHAR_REGEX.test(String(value || ""));
 }
 
-export function readingQuizCandidates(items = [], kind) {
-  return items.filter(item => {
-    if (item.kind !== kind || !item.title || !item.reading) {
-      return false;
-    }
-    const title = String(item.title).trim();
-    const reading = String(item.reading).trim();
-    if (!title || !reading) {
-      return false;
-    }
-    // Kana-only words read identically to their title and would make a reading quiz trivial.
-    return kind === "word" ? reading !== title : true;
-  });
+// Builds the follow-up reading step for a kanji-containing word in the word
+// quiz: requires a distinct non-empty reading and at least 3 distinct
+// distractor readings across the word pool (preferring other kanji words first).
+export function buildWordReadingStep(item, items = [], random = Math.random) {
+  if (!item || item.kind !== "word" || !hasKanji(item.title)) {
+    return null;
+  }
+  const title = String(item.title || "").trim();
+  const correctAnswer = String(item.reading || "").trim();
+  if (!correctAnswer || correctAnswer === title) {
+    return null;
+  }
+  const otherWords = items.filter(candidate =>
+    candidate &&
+    candidate.kind === "word" &&
+    candidate.id !== item.id &&
+    String(candidate.reading || "").trim() &&
+    String(candidate.reading || "").trim() !== correctAnswer
+  );
+  const kanjiReadings = shuffle(otherWords.filter(candidate => hasKanji(candidate.title)), random)
+    .map(candidate => String(candidate.reading).trim());
+  const otherReadings = shuffle(otherWords.filter(candidate => !hasKanji(candidate.title)), random)
+    .map(candidate => String(candidate.reading).trim());
+  const distractors = [...kanjiReadings, ...otherReadings]
+    .filter((reading, index, list) => list.indexOf(reading) === index)
+    .slice(0, 3);
+  if (distractors.length < 3) {
+    return null;
+  }
+  return {
+    correctAnswer,
+    choices: shuffle([correctAnswer, ...distractors], random)
+  };
 }
 
 // Builds a fill-in-the-blank (Cloze) prompt for a grammar or expression card
@@ -576,9 +598,6 @@ export function buildClozeForItem(item, entries = []) {
 }
 
 export function quizCandidates(items = [], kind, { mode = "", entries = [] } = {}) {
-  if (isReadingQuizMode(mode)) {
-    return readingQuizCandidates(items, kind);
-  }
   const base = items.filter(item => item.kind === kind && item.title && item.meaning);
   if ((kind === "grammar" || kind === "expression") && mode === "cloze") {
     return base.filter(item => Boolean(buildClozeForItem(item, entries)));
@@ -595,12 +614,12 @@ export function sentenceQuizCandidates(entries = []) {
 // candidates. sentence-*: the pool entries whose title matches a weak
 // registered `sentence` item (the same title mapping the sentence quiz uses to
 // apply answers).
-export function weakQuizQuestionIds({ items = [], entries = [], quizKind, mode = "" } = {}) {
+export function weakQuizQuestionIds({ items = [], entries = [], quizKind } = {}) {
   if (quizKind === "sentence-meaning" || quizKind === "sentence-listen") {
     const weakTitles = new Set(weakItems(items, "sentence").map(item => item.title));
     return sentenceQuizCandidates(entries).filter(entry => weakTitles.has(entry.title)).map(entry => entry.id);
   }
-  return weakItems(quizCandidates(items, quizKind, { mode, entries }), quizKind).map(item => item.id);
+  return weakItems(quizCandidates(items, quizKind), quizKind).map(item => item.id);
 }
 
 // Weak counts for the quiz-selection summary.
@@ -623,20 +642,15 @@ export function weakQuizCounts({ items = [], entries = [] } = {}) {
 // unrestricted) narrows what may be asked to a scope such as a note's cards.
 export function quizAvailability({ items = [], entries = [], quizKind, mode = "random", onlyWeak = false, questionIds = null } = {}) {
   const isSentence = quizKind === "sentence-meaning" || quizKind === "sentence-listen";
-  const isReading = !isSentence && isReadingQuizMode(mode);
   const isClozeOnly = (quizKind === "grammar" || quizKind === "expression") && mode === "cloze";
   const candidates = isSentence
     ? sentenceQuizCandidates(entries)
-    : isReading
-      ? readingQuizCandidates(items, quizKind)
-      : quizCandidates(items, quizKind);
+    : quizCandidates(items, quizKind);
   let answerTypes;
   if (quizKind === "sentence-meaning") {
     answerTypes = ["meaning"];
   } else if (quizKind === "sentence-listen") {
     answerTypes = ["title"];
-  } else if (isReading) {
-    answerTypes = ["reading"];
   } else if (isClozeOnly) {
     answerTypes = ["title"];
   } else if (mode === "random" || mode === "auto") {
@@ -653,7 +667,7 @@ export function quizAvailability({ items = [], entries = [], quizKind, mode = "r
     ? new Set(candidates.filter(item => Boolean(buildClozeForItem(item, entries))).map(item => item.id))
     : null;
   const askableBase = onlyWeak
-    ? weakQuizQuestionIds({ items, entries, quizKind, mode: isReading ? mode : "" })
+    ? weakQuizQuestionIds({ items, entries, quizKind })
     : candidates.map(item => item.id);
   const askable = clozeIds ? askableBase.filter(id => clozeIds.has(id)) : askableBase;
   const questionCount = askable.filter(inScope).length;
@@ -741,10 +755,9 @@ export function buildQuizQuestion({
   questionIds = null,
   itemId = ""
 }) {
-  const isReading = isReadingQuizMode(mode);
   const isClozeKind = kind === "grammar" || kind === "expression";
   const isClozeMode = isClozeKind && (mode === "cloze" || mode === "auto");
-  const candidates = isReading ? readingQuizCandidates(items, kind) : quizCandidates(items, kind);
+  const candidates = quizCandidates(items, kind);
   if (candidates.length < 4) {
     return null;
   }
@@ -766,10 +779,7 @@ export function buildQuizQuestion({
   let resolvedMode;
   let answerType;
   let cloze = null;
-  if (isReading) {
-    resolvedMode = mode;
-    answerType = "reading";
-  } else if (isClozeMode) {
+  if (isClozeMode) {
     const candidateCloze = buildClozeForItem(item, entries);
     const titleChoices = [...new Set(candidates.map(candidate => candidate.title))];
     if (candidateCloze && titleChoices.length >= 4) {
@@ -802,6 +812,10 @@ export function buildQuizQuestion({
     return null;
   }
 
+  // Kanji-containing words in the word quiz carry a follow-up reading step
+  // whenever 4 distinct readings exist across the word pool.
+  const readingStep = kind === "word" ? buildWordReadingStep(item, items, random) : null;
+
   return {
     item,
     kind,
@@ -809,7 +823,8 @@ export function buildQuizQuestion({
     answerType,
     correctAnswer,
     choices: shuffle([correctAnswer, ...distractors], random),
-    ...(cloze ? { cloze } : {})
+    ...(cloze ? { cloze } : {}),
+    ...(readingStep ? { readingStep } : {})
   };
 }
 

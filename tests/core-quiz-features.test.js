@@ -1,5 +1,5 @@
-// Tests for grammar/expression Cloze quizzes, reading quiz modes,
-// hide-reading toggle rendering, and missed-only retry flow.
+// Tests for grammar/expression Cloze quizzes, integrated 2-step kanji-word
+// reading flow, hide-reading toggle rendering, and missed-only retry flow.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as core from "@nihongo-study/core";
 import {
@@ -14,9 +14,12 @@ import {
 import {
   emptyQuiz,
   emptySentenceQuiz,
+  nextQuizQuestion,
   retryMissedQuiz,
-  startQuiz
+  startQuiz,
+  submitQuizChoice
 } from "../apps/web/src/quiz.js";
+import { renderAppShell } from "../apps/web/src/templates.js";
 
 const escapeHtml = value => String(value ?? "")
   .replaceAll("&", "&amp;")
@@ -67,12 +70,12 @@ const sentenceEntries = [
 ];
 
 const wordItems = [
-  { id: "w1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨" },
-  { id: "w2", kind: "word", title: "学校", reading: "がっこう", meaning: "학교" },
-  { id: "w3", kind: "word", title: "先生", reading: "せんせい", meaning: "선생님" },
-  { id: "w4", kind: "word", title: "電車", reading: "でんしゃ", meaning: "전철" },
-  // Kana-only word: reading === title, excluded from reading quiz mode.
-  { id: "w5", kind: "word", title: "ありがとう", reading: "ありがとう", meaning: "고맙다" }
+  { id: "w1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨", review: "오늘" },
+  { id: "w2", kind: "word", title: "学校", reading: "がっこう", meaning: "학교", review: "오늘" },
+  { id: "w3", kind: "word", title: "先生", reading: "せんせい", meaning: "선생님", review: "오늘" },
+  { id: "w4", kind: "word", title: "電車", reading: "でんしゃ", meaning: "전철", review: "오늘" },
+  // Kana-only word: no kanji, so it must stay single-step (no readingStep).
+  { id: "w5", kind: "word", title: "ありがとう", reading: "ありがとう", meaning: "고맙다", review: "오늘" }
 ];
 
 const kanjiItems = [
@@ -159,7 +162,7 @@ describe("buildClozeForItem & grammar/expression quizzes", () => {
     expect(beforeHtml).toContain("quiz-cloze-blank");
     expect(beforeHtml).toContain("케이크를 다 먹어 버리다");
     expect(beforeHtml).not.toContain("quiz-cloze-filled");
-    expect(beforeHtml).toContain('data-grammar-quiz-choice=');
+    expect(beforeHtml).toContain("data-grammar-quiz-choice=");
 
     const afterHtml = renderGrammarQuizPage({
       quiz: { ...emptyQuiz(), question, session, answered: true, selectedAnswer: question.correctAnswer, result: { correct: true } },
@@ -170,86 +173,264 @@ describe("buildClozeForItem & grammar/expression quizzes", () => {
   });
 });
 
-describe("reading quiz modes and hideReading option", () => {
-  it("excludes kana-only words from jpToReading and generates reading choices", () => {
-    const candidates = core.readingQuizCandidates(wordItems, "word");
-    expect(candidates.map(item => item.id)).toEqual(["w1", "w2", "w3", "w4"]);
+describe("integrated 2-step kanji word reading & removed standalone reading radios", () => {
+  it("attaches readingStep only to kanji-containing word questions when 4 readings exist", () => {
+    expect(core.hasKanji("天気")).toBe(true);
+    expect(core.hasKanji("食べる")).toBe(true);
+    expect(core.hasKanji("ありがとう")).toBe(false);
+    expect(core.hasKanji("テレビ")).toBe(false);
 
-    const avail = core.quizAvailability({ items: wordItems, quizKind: "word", mode: "jpToReading" });
-    expect(avail).toMatchObject({ canStart: true, poolSize: 4, distinctCount: 4 });
-
-    const q = core.buildQuizQuestion({
+    const kanjiWordQ = core.buildQuizQuestion({
       items: wordItems,
       kind: "word",
-      mode: "jpToReading",
+      mode: "jpToMeaning",
       forwardMode: "jpToMeaning",
       reverseMode: "meaningToJp",
       itemId: "w1"
     });
-    expect(q.answerType).toBe("reading");
-    expect(q.correctAnswer).toBe("てんき");
-    expect(q.choices).toHaveLength(4);
-    expect(q.choices).toContain("てんき");
+    expect(kanjiWordQ.readingStep).toBeTruthy();
+    expect(kanjiWordQ.readingStep.correctAnswer).toBe("てんき");
+    expect(kanjiWordQ.readingStep.choices).toHaveLength(4);
+    expect(kanjiWordQ.readingStep.choices).toContain("てんき");
 
+    // Works for 뜻 → 일본어 mode too.
+    const reverseWordQ = core.buildQuizQuestion({
+      items: wordItems,
+      kind: "word",
+      mode: "meaningToJp",
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "w1"
+    });
+    expect(reverseWordQ.readingStep?.correctAnswer).toBe("てんき");
+
+    // Kana-only word gets no readingStep.
+    const kanaWordQ = core.buildQuizQuestion({
+      items: wordItems,
+      kind: "word",
+      mode: "jpToMeaning",
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "w5"
+    });
+    expect(kanaWordQ.readingStep).toBeUndefined();
+
+    // Kanji quiz never attaches readingStep.
     const kanjiQ = core.buildQuizQuestion({
       items: kanjiItems,
       kind: "kanji",
-      mode: "kanjiToReading",
+      mode: "kanjiToMeaning",
       forwardMode: "kanjiToMeaning",
       reverseMode: "meaningToKanji",
       itemId: "k1"
     });
-    expect(kanjiQ.answerType).toBe("reading");
-    expect(kanjiQ.correctAnswer).toBe("テン / あめ");
-  });
+    expect(kanjiQ.readingStep).toBeUndefined();
 
-  it("hides readings before answering when hideReading is enabled, and hides speaker in reading mode until answered", () => {
-    const session = core.createQuizSession(1, 1);
-    const wordMeaningQ = {
-      item: wordItems[0],
+    // Fewer than 4 distinct readings in the word pool: safely degrades to 1-step.
+    const fewReadings = [
+      { id: "a1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨" },
+      { id: "a2", kind: "word", title: "学校", reading: "がっこう", meaning: "학교" },
+      { id: "a3", kind: "word", title: "先生", reading: "", meaning: "선생님" },
+      { id: "a4", kind: "word", title: "電車", reading: "", meaning: "전철" }
+    ];
+    const singleStepQ = core.buildQuizQuestion({
+      items: fewReadings,
       kind: "word",
       mode: "jpToMeaning",
-      answerType: "meaning",
-      correctAnswer: "날씨",
-      choices: ["날씨", "학교", "선생님", "전철"]
-    };
-    const hiddenWordHtml = renderWordQuizPage({
-      quiz: { ...emptyQuiz(), question: wordMeaningQ, session },
-      hideReading: true,
-      helpers
-    }).html.wordQuizPanel;
-    expect(hiddenWordHtml).not.toContain("てんき");
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "a1"
+    });
+    expect(singleStepQ.readingStep).toBeUndefined();
+  });
 
-    const revealedWordHtml = renderWordQuizPage({
-      quiz: { ...emptyQuiz(), question: wordMeaningQ, session, answered: true, selectedAnswer: "날씨", result: { correct: true } },
-      hideReading: true,
-      helpers
-    }).html.wordQuizPanel;
-    expect(revealedWordHtml).toContain("てんき");
+  it("removes jpToReading and kanjiToReading standalone radio options from the quiz template", () => {
+    const app = { innerHTML: "" };
+    renderAppShell(() => app);
+    expect(app.innerHTML).not.toContain('value="jpToReading"');
+    expect(app.innerHTML).not.toContain('value="kanjiToReading"');
+    expect(app.innerHTML).toContain('value="jpToMeaning"');
+    expect(app.innerHTML).toContain('value="meaningToJp"');
+    expect(app.innerHTML).toContain('value="kanjiToMeaning"');
+    expect(app.innerHTML).toContain('value="meaningToKanji"');
+  });
 
-    const readingQ = {
-      item: wordItems[0],
+  it("runs step 1 -> step 2 on kanji words and requires both steps right for final credit", async () => {
+    vi.stubGlobal("window", { setTimeout: () => 0 });
+    try {
+      const makeCtx = () => {
+        let state = { items: wordItems.map(item => ({ ...item })), allDailyEntries: [] };
+        let wordQuiz = emptyQuiz();
+        let kanjiQuiz = emptyQuiz();
+        let grammarQuiz = emptyQuiz();
+        let expressionQuiz = emptyQuiz();
+        let sentenceQuiz = emptySentenceQuiz();
+        const store = {
+          submitWordQuizAnswer: vi.fn(async ({ itemId, answerType, selectedAnswer }) => {
+            const item = state.items.find(candidate => candidate.id === itemId);
+            const expected = answerType === "title" ? item.title : answerType === "reading" ? item.reading : item.meaning;
+            const correct = selectedAnswer === expected;
+            return { state, result: { correct, correctAnswer: expected } };
+          }),
+          completeReview: vi.fn(async () => state),
+          updateItemReview: vi.fn(async () => state)
+        };
+        return {
+          store,
+          ctx: {
+            byId: () => ({ scrollIntoView: vi.fn() }),
+            getState: () => state,
+            setState: next => { state = next; },
+            store,
+            selectedDate: "2026-12-06",
+            today: "2026-12-06",
+            wordQuizMode: "jpToMeaning",
+            kanjiQuizMode: "kanjiToMeaning",
+            grammarQuizMode: "auto",
+            expressionQuizMode: "auto",
+            quizReflectInReview: true,
+            quizSessionSize: 5,
+            quizWeakOnly: false,
+            getWordQuiz: () => wordQuiz,
+            setWordQuiz: next => { wordQuiz = next; },
+            getKanjiQuiz: () => kanjiQuiz,
+            setKanjiQuiz: next => { kanjiQuiz = next; },
+            getGrammarQuiz: () => grammarQuiz,
+            setGrammarQuiz: next => { grammarQuiz = next; },
+            getExpressionQuiz: () => expressionQuiz,
+            setExpressionQuiz: next => { expressionQuiz = next; },
+            getSentenceQuiz: () => sentenceQuiz,
+            setSentenceQuiz: next => { sentenceQuiz = next; },
+            speak: vi.fn(),
+            renderWordQuiz: vi.fn(),
+            renderKanjiQuiz: vi.fn(),
+            renderGrammarQuiz: vi.fn(),
+            renderExpressionQuiz: vi.fn(),
+            renderSentenceQuiz: vi.fn(),
+            renderAll: vi.fn()
+          }
+        };
+      };
+
+      // Case 1: step 1 right + step 2 right => final correct = true, SRS advances.
+      const c1 = makeCtx();
+      startQuiz("word", c1.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      await submitQuizChoice("word", "날씨", c1.ctx);
+      expect(c1.ctx.getWordQuiz().stage).toBe("reading");
+      expect(c1.ctx.getWordQuiz().answered).toBe(false);
+      expect(c1.store.submitWordQuizAnswer).not.toHaveBeenCalled();
+
+      await submitQuizChoice("word", "てんき", c1.ctx);
+      expect(c1.store.submitWordQuizAnswer).toHaveBeenCalledTimes(1);
+      expect(c1.ctx.getWordQuiz().answered).toBe(true);
+      expect(c1.ctx.getWordQuiz().result).toMatchObject({ correct: true, stage1Correct: true, readingCorrect: true });
+      expect(c1.ctx.getWordQuiz().session.correct).toBe(1);
+      expect(c1.ctx.getWordQuiz().session.missed).toHaveLength(0);
+      expect(c1.store.completeReview).toHaveBeenCalledWith([{ id: "w1", review: "내일" }], "2026-12-06");
+
+      // Case 2: step 1 right + step 2 wrong => final correct = false, missed once.
+      const c2 = makeCtx();
+      startQuiz("word", c2.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      await submitQuizChoice("word", "날씨", c2.ctx);
+      await submitQuizChoice("word", "がっこう", c2.ctx);
+      expect(c2.store.submitWordQuizAnswer).toHaveBeenCalledWith(expect.objectContaining({
+        answerType: "reading",
+        selectedAnswer: "がっこう"
+      }));
+      expect(c2.ctx.getWordQuiz().result).toMatchObject({ correct: false, stage1Correct: true, readingCorrect: false });
+      expect(c2.ctx.getWordQuiz().session.correct).toBe(0);
+      expect(c2.ctx.getWordQuiz().session.missed).toHaveLength(1);
+
+      // Case 3: step 1 wrong + step 2 right => still advances to step 2, final correct = false.
+      const c3 = makeCtx();
+      startQuiz("word", c3.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      await submitQuizChoice("word", "학교", c3.ctx);
+      expect(c3.ctx.getWordQuiz().stage).toBe("reading");
+      expect(c3.ctx.getWordQuiz().stage1Correct).toBe(false);
+      expect(c3.ctx.getWordQuiz().answered).toBe(false);
+      await submitQuizChoice("word", "てんき", c3.ctx);
+      expect(c3.store.submitWordQuizAnswer).toHaveBeenCalledWith(expect.objectContaining({
+        answerType: "meaning",
+        selectedAnswer: "학교"
+      }));
+      expect(c3.ctx.getWordQuiz().result).toMatchObject({ correct: false, stage1Correct: false, readingCorrect: true });
+      expect(c3.ctx.getWordQuiz().session.correct).toBe(0);
+      expect(c3.ctx.getWordQuiz().session.missed).toHaveLength(1);
+
+      // Case 4: kana-only word finishes in 1 step and nextQuizQuestion resets stage to "main".
+      const c4 = makeCtx();
+      startQuiz("word", c4.ctx, { scope: { title: "t", questionIds: ["w5", "w1"] } });
+      const firstId = c4.ctx.getWordQuiz().question.item.id;
+      if (firstId === "w5") {
+        await submitQuizChoice("word", "고맙다", c4.ctx);
+        expect(c4.ctx.getWordQuiz().answered).toBe(true);
+        expect(c4.store.submitWordQuizAnswer).toHaveBeenCalledTimes(1);
+        nextQuizQuestion("word", c4.ctx);
+        expect(c4.ctx.getWordQuiz().stage).toBe("main");
+      } else {
+        await submitQuizChoice("word", "날씨", c4.ctx);
+        await submitQuizChoice("word", "てんき", c4.ctx);
+        nextQuizQuestion("word", c4.ctx);
+        expect(c4.ctx.getWordQuiz().stage).toBe("main");
+        expect(c4.ctx.getWordQuiz().question.item.id).toBe("w5");
+        await submitQuizChoice("word", "고맙다", c4.ctx);
+        expect(c4.ctx.getWordQuiz().answered).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders 2-step prompts without spoiling reading/speaker until step 2 finishes, and respects hideReading", () => {
+    const session = core.createQuizSession(1, 1);
+    const question = core.buildQuizQuestion({
+      items: wordItems,
       kind: "word",
-      mode: "jpToReading",
-      answerType: "reading",
-      correctAnswer: "てんき",
-      choices: ["てんき", "がっこう", "せんせい", "でんしゃ"]
-    };
-    const readingBefore = renderWordQuizPage({
-      quiz: { ...emptyQuiz(), question: readingQ, session },
+      mode: "jpToMeaning",
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "w1"
+    });
+
+    // Step 1: no reading, no speaker button, labeled 1/2단계.
+    const step1Html = renderWordQuizPage({
+      quiz: { ...emptyQuiz(), question, stage: "main", session },
       helpers
     }).html.wordQuizPanel;
-    expect(readingBefore).not.toContain("data-speak-text=");
-    expect(readingBefore).toContain("읽기 고르기");
+    expect(step1Html).toContain("1/2단계 · 뜻 고르기");
+    expect(step1Html).not.toContain("てんき");
+    expect(step1Html).not.toContain("data-speak-text=");
 
-    const readingAfter = renderWordQuizPage({
-      quiz: { ...emptyQuiz(), question: readingQ, session, answered: true, selectedAnswer: "てんき", result: { correct: true } },
+    // Step 2 (unanswered): shows step 1 summary, reading choices, still no speaker.
+    const step2Html = renderWordQuizPage({
+      quiz: { ...emptyQuiz(), question, stage: "reading", selectedAnswer: "날씨", stage1Correct: true, session },
       helpers
     }).html.wordQuizPanel;
-    expect(readingAfter).toContain("data-speak-text=");
-    expect(readingAfter).toContain("날씨");
+    expect(step2Html).toContain("2/2단계 · 읽기 고르기");
+    expect(step2Html).toContain("1단계(뜻) 정답");
+    expect(step2Html).toContain("てんき");
+    expect(step2Html).not.toContain("data-speak-text=");
 
-    // Sentence quiz and expression quiz also respect hideReading.
+    // Step 2 (answered): shows speaker, combined feedback and resolved reading/meaning.
+    const step2DoneHtml = renderWordQuizPage({
+      quiz: {
+        ...emptyQuiz(),
+        question,
+        stage: "reading",
+        answered: true,
+        selectedAnswer: "날씨",
+        stage1Correct: true,
+        readingSelectedAnswer: "がっこう",
+        readingCorrect: false,
+        result: { correct: false, stage1Correct: true, readingCorrect: false },
+        session
+      },
+      helpers
+    }).html.wordQuizPanel;
+    expect(step2DoneHtml).toContain("data-speak-text=");
+    expect(step2DoneHtml).toContain("뜻 정답 · 읽기 오답");
+
+    // Sentence quiz and expression quiz still respect hideReading.
     const sentenceQ = {
       item: sentenceEntries[3],
       kind: "sentence",
@@ -279,6 +460,17 @@ describe("reading quiz modes and hideReading option", () => {
       helpers
     }).html.expressionQuizPanel;
     expect(hiddenExpr).not.toContain("きにさわる");
+
+    // Kanji quiz renders standard kanji prompt without reading mode.
+    const kanjiHtml = renderKanjiQuizPage({
+      quiz: {
+        ...emptyQuiz(),
+        question: { item: kanjiItems[0], kind: "kanji", mode: "kanjiToMeaning", answerType: "meaning", correctAnswer: "하늘 천", choices: kanjiItems.map(k => k.meaning) },
+        session
+      },
+      helpers
+    }).html.kanjiQuizPanel;
+    expect(kanjiHtml).toContain("한자 퀴즈");
   });
 });
 
@@ -307,7 +499,7 @@ describe("missed-only quiz retry", () => {
       grammarQuizMode: "auto",
       expressionQuizMode: "auto",
       quizSessionSize: 10,
-      quizWeakOnly: true, // Missed retry must still ask all missed items even when weak-only is on.
+      quizWeakOnly: true,
       getWordQuiz: () => wordQuiz,
       setWordQuiz: next => { wordQuiz = next; },
       getKanjiQuiz: () => kanjiQuiz,
@@ -328,7 +520,6 @@ describe("missed-only quiz retry", () => {
     };
 
     startQuiz("word", ctx, { scope: { noteId: "n1", title: "단어 노트", questionIds: ["w1", "w2", "w3"] } });
-    // Simulate finished session with 2 missed items (w1, w3).
     wordQuiz = {
       ...wordQuiz,
       question: { item: wordItems[0], kind: "word", mode: "jpToMeaning", answerType: "meaning", correctAnswer: "날씨", choices: ["날씨", "학교", "선생님", "전철"] },
@@ -369,16 +560,5 @@ describe("missed-only quiz retry", () => {
     }).html.wordQuizPanel;
     expect(retryRunningHtml).toContain("오답 복습");
     expect(retryRunningHtml).toContain("2문제");
-
-    // Kanji reading quiz renders without error too.
-    const kanjiHtml = renderKanjiQuizPage({
-      quiz: {
-        ...emptyQuiz(),
-        question: { item: kanjiItems[0], kind: "kanji", mode: "kanjiToReading", answerType: "reading", correctAnswer: "テン / あめ", choices: kanjiItems.map(k => k.reading) },
-        session: core.createQuizSession(1, 1)
-      },
-      helpers
-    }).html.kanjiQuizPanel;
-    expect(kanjiHtml).toContain("한자 읽기");
   });
 });
