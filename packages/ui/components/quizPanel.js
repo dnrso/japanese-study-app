@@ -84,8 +84,12 @@ function quizFeedback(quiz, family) {
   }
   const correct = Boolean(quiz.result?.correct);
   const last = quiz.session.index + 1 >= quiz.session.total;
-  let heading = correct ? "✓ 정답입니다" : "✕ 오답입니다";
-  if (quiz.question?.readingStep && typeof quiz.result?.stage1Correct === "boolean") {
+  let heading = quiz.result?.missing
+    ? "✕ 삭제된 항목입니다"
+    : correct
+      ? "✓ 정답입니다"
+      : "✕ 오답입니다";
+  if (!quiz.result?.missing && quiz.question?.readingStep && typeof quiz.result?.stage1Correct === "boolean") {
     const step1Name = quiz.question.answerType === "title" ? "단어" : "뜻";
     if (quiz.result.stage1Correct && quiz.result.readingCorrect) {
       heading = `✓ 정답입니다 (${step1Name}·읽기 모두 정답)`;
