@@ -5,8 +5,8 @@
 // index.js here would be circular.
 import { noteCardLinks } from "./notes.js";
 
-// The card kinds a note quiz can ask (grammar/expression have no quiz engine).
-export const NOTE_QUIZ_KINDS = ["kanji", "word"];
+// The card kinds a note quiz can ask (every study-card kind with a quiz engine).
+export const NOTE_QUIZ_KINDS = ["kanji", "word", "grammar", "expression"];
 
 // Registered cards of `kind` linked to the note, any origin (auto, manual,
 // [[wiki]]), in noteCardLinks order without repeats.

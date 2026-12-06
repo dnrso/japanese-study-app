@@ -31,7 +31,7 @@ const items = [
 
 describe("NOTE_QUIZ_KINDS", () => {
   it("lists the kinds with a quiz engine", () => {
-    expect(NOTE_QUIZ_KINDS).toEqual(["kanji", "word"]);
+    expect(NOTE_QUIZ_KINDS).toEqual(["kanji", "word", "grammar", "expression"]);
   });
 });
 
@@ -76,9 +76,20 @@ describe("noteQuizQuestionIds / noteQuizLinkedCount", () => {
     expect(noteQuizLinkedCount(note, items, "kanji")).toBe(1);
   });
 
+  it("includes grammar and expression cards linked to a note", () => {
+    const note = {
+      body: "お疲れ様です",
+      links: [{ kind: "grammar", title: "〜てしまう" }, { kind: "expression", title: "お疲れ様です" }]
+    };
+    expect(noteQuizQuestionIds(note, items, "grammar")).toEqual(["g1"]);
+    expect(noteQuizLinkedCount(note, items, "grammar")).toBe(1);
+    expect(noteQuizQuestionIds(note, items, "expression")).toEqual(["e1"]);
+    expect(noteQuizLinkedCount(note, items, "expression")).toBe(1);
+  });
+
   it("returns nothing for unsupported kinds or a missing note", () => {
     const note = { body: "お疲れ様です してしまう", links: [{ kind: "grammar", title: "〜てしまう" }] };
-    for (const kind of ["grammar", "expression", "sentence", ""]) {
+    for (const kind of ["sentence", "source", ""]) {
       expect(noteQuizQuestionIds(note, items, kind)).toEqual([]);
       expect(noteQuizLinkedCount(note, items, kind)).toBe(0);
     }

@@ -15,6 +15,7 @@ import {
   pruneStaleTombstones,
   recordQuizStat,
   reviewIntervals,
+  splitSentenceBlocks,
   text,
   todayKey,
   toNumber,
@@ -163,8 +164,50 @@ export function createIdbStorage(options = {}) {
   async function addDailyEntry(entry = {}) {
     const studyDate = normalizeDate(entry.studyDate);
     const kind = normalizeDailyKind(entry.kind);
-    const parsed = parseDailyEntry(kind, entry.rawText || entry.title || "");
     const parentId = text(entry.parentId);
+    const rawSource = entry.rawText || entry.title || "";
+    const blocks = kind === "sentence" && !parentId ? splitSentenceBlocks(rawSource) : [];
+
+    if (blocks.length > 1) {
+      const baseMs = Date.now();
+      const sentencePayloads = blocks.map((block, index) => {
+        const parsed = parseDailyEntry("sentence", block);
+        const stamp = new Date(baseMs + (blocks.length - 1 - index)).toISOString();
+        const payload = normalizeDailyEntry({
+          id: createId(),
+          studyDate,
+          parentId: "",
+          kind: "sentence",
+          title: parsed.title,
+          reading: parsed.reading,
+          meaning: parsed.meaning,
+          rawText: block,
+          parsed,
+          registered: false,
+          createdAt: stamp,
+          updatedAt: stamp
+        });
+        return {
+          sentence: payload,
+          candidates: [
+            ...parsed.words.map(item => ["word", item]),
+            ...parsed.grammar.map(item => ["grammar", item]),
+            ...parsed.expressions.map(item => ["expression", item])
+          ]
+        };
+      });
+
+      await runTransaction(["studyDays", "dailyEntries", "dailyEntryLinks"], "readwrite", transaction => {
+        transaction.objectStore("studyDays").put(ensureStudyDayPayload(studyDate));
+        const entryStore = transaction.objectStore("dailyEntries");
+        sentencePayloads.forEach(({ sentence }) => entryStore.put(sentence));
+        putDailyCandidatesBatch(transaction, studyDate, sentencePayloads);
+      });
+
+      return getState(studyDate);
+    }
+
+    const parsed = parseDailyEntry(kind, rawSource);
     const payload = normalizeDailyEntry({
       id: createId(),
       studyDate,
@@ -185,15 +228,73 @@ export function createIdbStorage(options = {}) {
         transaction.objectStore("dailyEntryLinks").put(linkPayload(payload.id, parentId));
       }
       if (kind === "sentence") {
-        putDailyCandidates(transaction, payload, [
-          ...parsed.words.map(item => ["word", item]),
-          ...parsed.grammar.map(item => ["grammar", item]),
-          ...parsed.expressions.map(item => ["expression", item])
-        ]);
+        putDailyCandidatesBatch(transaction, studyDate, [{
+          sentence: payload,
+          candidates: [
+            ...parsed.words.map(item => ["word", item]),
+            ...parsed.grammar.map(item => ["grammar", item]),
+            ...parsed.expressions.map(item => ["expression", item])
+          ]
+        }]);
       }
     });
 
     return getState(studyDate);
+  }
+
+  async function updateDailyEntry(id, patch = {}, studyDate = todayKey()) {
+    const entryId = typeof id === "string" ? id : "";
+    const entry = entryId ? await getValue("dailyEntries", entryId) : null;
+    if (!entry || entry.deletedAt || !patch || typeof patch !== "object") {
+      return getState(studyDate);
+    }
+    const nextTitle = patch.title !== undefined ? text(patch.title) || entry.title : entry.title;
+    const nextReading = patch.reading !== undefined ? text(patch.reading) : entry.reading;
+    const nextMeaning = patch.meaning !== undefined ? text(patch.meaning) : entry.meaning;
+    const updatedAt = now();
+    const nextParsed = entry.parsed && typeof entry.parsed === "object"
+      ? { ...entry.parsed, title: nextTitle, reading: nextReading, meaning: nextMeaning }
+      : { kind: entry.kind, title: nextTitle, reading: nextReading, meaning: nextMeaning };
+    const updatedEntry = {
+      ...entry,
+      title: nextTitle,
+      reading: nextReading,
+      meaning: nextMeaning,
+      parsed: nextParsed,
+      updatedAt
+    };
+
+    const activeItems = entry.kind === "sentence" ? await getAllActive("items") : [];
+    const itemsToUpdate = [];
+    if (entry.kind === "sentence") {
+      activeItems.forEach(item => {
+        if (item.kind === "sentence" && item.title === entry.title) {
+          itemsToUpdate.push({
+            ...item,
+            title: nextTitle,
+            reading: nextReading,
+            meaning: nextMeaning,
+            updatedAt
+          });
+        } else if (entry.title && entry.title !== nextTitle && item.source === entry.title) {
+          itemsToUpdate.push({
+            ...item,
+            source: nextTitle,
+            updatedAt
+          });
+        }
+      });
+    }
+
+    await runTransaction(["dailyEntries", "items"], "readwrite", transaction => {
+      transaction.objectStore("dailyEntries").put(updatedEntry);
+      if (itemsToUpdate.length) {
+        const itemStore = transaction.objectStore("items");
+        itemsToUpdate.forEach(item => itemStore.put(item));
+      }
+    });
+
+    return getState(studyDate || entry.studyDate);
   }
 
   async function deleteDailyEntry(id, studyDate = todayKey()) {
@@ -355,12 +456,46 @@ export function createIdbStorage(options = {}) {
     return getState(task.studyDate);
   }
 
+  async function updateTask(id, patch = {}, studyDate = todayKey()) {
+    const taskId = typeof id === "string" ? id : "";
+    const task = taskId ? await getValue("tasks", taskId) : null;
+    if (task && !task.deletedAt && patch && typeof patch === "object") {
+      const nextTitle = patch.title !== undefined ? text(patch.title) || task.title : task.title;
+      const nextTag = patch.tag !== undefined ? text(patch.tag) || "일반" : task.tag;
+      const nextNote = patch.note !== undefined ? text(patch.note) : task.note;
+      const nextDone = patch.done !== undefined ? Boolean(patch.done) : task.done;
+      await putValue("tasks", {
+        ...task,
+        title: nextTitle,
+        tag: nextTag,
+        note: nextNote,
+        done: nextDone,
+        updatedAt: now()
+      });
+    }
+    return getState(studyDate);
+  }
+
   async function updateTaskDone(id, done, studyDate = todayKey()) {
     const task = await getValue("tasks", id);
     if (task) {
       await putValue("tasks", { ...task, done: Boolean(done), updatedAt: now() });
     }
     return getState(studyDate);
+  }
+
+  async function deleteTask(id, studyDate = todayKey()) {
+    const taskId = typeof id === "string" ? id : "";
+    const task = taskId ? await getValue("tasks", taskId) : null;
+    if (task && !task.deletedAt) {
+      const tombstoneAt = now();
+      await putValue("tasks", { ...task, deletedAt: tombstoneAt, updatedAt: tombstoneAt });
+    }
+    return getState(studyDate);
+  }
+
+  function restoreTask(id, studyDate = todayKey()) {
+    return restoreRecord("tasks", id, studyDate);
   }
 
   async function upsertItem(item = {}) {
@@ -485,7 +620,7 @@ export function createIdbStorage(options = {}) {
             review: target.review,
             // Scheduled from today, not the browsed studyDate (see updateItemReview).
             reviewDueDate: reviewDueDateFor(target.review),
-            reviewStep: target.review,
+            reviewStep: reviewIntervals[target.review] ? target.review : "",
             lastReviewedAt: reviewedAt,
             updatedAt: reviewedAt
           });
@@ -522,14 +657,20 @@ export function createIdbStorage(options = {}) {
   }
 
   async function submitWordQuizAnswer(payload = {}) {
-    const quizKind = ["word", "kanji"].includes(text(payload.quizKind)) ? text(payload.quizKind) : "word";
+    const rawKind = text(payload.quizKind);
+    const quizKind = ["word", "kanji", "grammar", "expression"].includes(rawKind) ? rawKind : "word";
     const item = await getValue("items", text(payload.itemId));
     if (!item || item.deletedAt || item.kind !== quizKind) {
       return { state: await getState(payload.studyDate), result: { correct: false, missing: true } };
     }
 
-    const answerType = text(payload.answerType) === "title" ? "title" : "meaning";
-    const correctAnswer = answerType === "title" ? item.title : item.meaning;
+    const rawAnswerType = text(payload.answerType);
+    const answerType = ["title", "reading", "meaning"].includes(rawAnswerType) ? rawAnswerType : "meaning";
+    const correctAnswer = answerType === "title"
+      ? item.title
+      : answerType === "reading"
+        ? item.reading
+        : item.meaning;
     const correct = text(payload.selectedAnswer ?? payload.selectedMeaning) === text(correctAnswer);
     const nextReview = normalizeReview(payload.correctReview || payload.reviewAfterCorrect);
     const answeredAt = now();
@@ -815,11 +956,15 @@ export function createIdbStorage(options = {}) {
     getState,
     saveStudyLog,
     addDailyEntry,
+    updateDailyEntry,
     deleteDailyEntry,
     restoreDailyEntry,
     registerDailyEntries,
     addTask,
+    updateTask,
     updateTaskDone,
+    deleteTask,
+    restoreTask,
     upsertItem,
     deleteItem,
     restoreItem,
@@ -1042,19 +1187,24 @@ function studyLogForDate(studyDays, selectedDate) {
   };
 }
 
-function putDailyCandidates(transaction, sentence, candidates) {
-  const pending = candidates
-    .filter(([, item]) => item.title)
-    .map(([kind, item]) => dailyCandidatePayload(sentence, kind, item));
-  if (!pending.length) {
+function putDailyCandidatesBatch(transaction, studyDate, sentenceEntries) {
+  const batches = sentenceEntries
+    .map(({ sentence, candidates }) => ({
+      sentence,
+      pending: (candidates || [])
+        .filter(([, item]) => item.title)
+        .map(([kind, item]) => dailyCandidatePayload(sentence, kind, item))
+    }))
+    .filter(batch => batch.pending.length > 0);
+  if (!batches.length) {
     return;
   }
 
   const entryStore = transaction.objectStore("dailyEntries");
   const linkStore = transaction.objectStore("dailyEntryLinks");
-  // One read seeds the whole batch so later candidates can see earlier merges
-  // from this sentence without opening an async gap between transactions.
-  const request = entryStore.index("studyDate").getAll(sentence.studyDate);
+  // One read seeds the whole multi-sentence batch so shared candidates across
+  // sentences added together merge cleanly and link to every source sentence.
+  const request = entryStore.index("studyDate").getAll(studyDate);
   request.onsuccess = () => {
     const existingByKey = new Map();
     request.result
@@ -1067,13 +1217,15 @@ function putDailyCandidates(transaction, sentence, candidates) {
         }
       });
 
-    pending.forEach(candidate => {
-      const key = dailyCandidateKey(candidate);
-      const existing = existingByKey.get(key);
-      const entry = existing ? mergeDailyCandidate(existing, candidate) : candidate;
-      entryStore.put(entry);
-      linkStore.put(linkPayload(entry.id, sentence.id));
-      existingByKey.set(key, entry);
+    batches.forEach(({ sentence, pending }) => {
+      pending.forEach(candidate => {
+        const key = dailyCandidateKey(candidate);
+        const existing = existingByKey.get(key);
+        const entry = existing ? mergeDailyCandidate(existing, candidate) : candidate;
+        entryStore.put(entry);
+        linkStore.put(linkPayload(entry.id, sentence.id));
+        existingByKey.set(key, entry);
+      });
     });
   };
 }

@@ -10,7 +10,7 @@ describe("resolveQuizSettings", () => {
   });
 
   it("restores a valid saved object (string or parsed)", () => {
-    const saved = { questionFontSize: 48, reflectInReview: false, sessionSize: 20 };
+    const saved = { questionFontSize: 48, reflectInReview: false, sessionSize: 20, hideReading: true };
     expect(resolveQuizSettings(JSON.stringify(saved))).toEqual(saved);
     expect(resolveQuizSettings(saved)).toEqual(saved);
   });
@@ -24,6 +24,8 @@ describe("resolveQuizSettings", () => {
     expect(resolveQuizSettings({ questionFontSize: 1 }).questionFontSize).toBe(24);
     expect(resolveQuizSettings({ questionFontSize: "abc" }).questionFontSize).toBe(32);
     expect(resolveQuizSettings({ reflectInReview: "yes" }).reflectInReview).toBe(true);
+    expect(resolveQuizSettings({ hideReading: true }).hideReading).toBe(true);
+    expect(resolveQuizSettings({ hideReading: "yes" }).hideReading).toBe(false);
   });
 
   it("sessionSize: default 10, integer, clamped to 5-50", () => {

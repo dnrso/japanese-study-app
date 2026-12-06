@@ -10,7 +10,7 @@
 // worth pinning down is what that function actually returns.
 import "fake-indexeddb/auto";
 import { describe, it, expect } from "vitest";
-import { itemToRawText, parseDailyEntry, withKanjiItems } from "@nihongo-study/storage-core";
+import { itemToRawText, parseDailyEntries, parseDailyEntry, splitSentenceBlocks, withKanjiItems } from "@nihongo-study/storage-core";
 import { createIdbStorage } from "@nihongo-study/storage-idb";
 
 // (a) The canonical AI output format: no bullets, meaning space-separated
@@ -403,5 +403,70 @@ describe("first-line sentence heading formats", () => {
     expect(parsed.meaning).toBe("오늘 피곤했어");
     expect(parsed.words).toMatchObject([{ title: "今日", reading: "きょう", meaning: "오늘" }]);
     expect(parsed.grammar).toMatchObject([{ title: "疲れた", meaning: "과거·완료 상태" }]);
+  });
+});
+
+describe("multi-sentence block splitting and parsing", () => {
+  it("splits and parses multiple '# ' sentence blocks cleanly", () => {
+    const multi = [
+      "# 今日はいい天気です",
+      "읽기 きょうは いいてんきです",
+      "해석 오늘은 날씨가 좋습니다",
+      "단어장",
+      "`天気` (てんき) 날씨 | 품사=명사 | 문자=한자",
+      "",
+      "# 明日も晴れるといいな",
+      "읽기 あしたも はれると いいな",
+      "해석 내일도 맑으면 좋겠다",
+      "문법",
+      "`〜といいな` ~하면 좋겠다"
+    ].join("\n");
+
+    const blocks = splitSentenceBlocks(multi);
+    expect(blocks).toHaveLength(2);
+    const parsed = parseDailyEntries("sentence", multi);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({ title: "今日はいい天気です", reading: "きょうは いいてんきです", meaning: "오늘은 날씨가 좋습니다" });
+    expect(parsed[0].words).toMatchObject([{ title: "天気", reading: "てんき", meaning: "날씨" }]);
+    expect(parsed[0].grammar).toEqual([]);
+    expect(parsed[1]).toMatchObject({ title: "明日も晴れるといいな", reading: "あしたも はれると いいな", meaning: "내일도 맑으면 좋겠다" });
+    expect(parsed[1].grammar).toMatchObject([{ title: "〜といいな", meaning: "~하면 좋겠다" }]);
+  });
+
+  it("splits plain multi-sentence blocks and strips --- separators between blocks", () => {
+    const plainMulti = [
+      "今日疲れた",
+      "읽기 きょう つかれた",
+      "해석 오늘 피곤했어",
+      "---",
+      "明日は休む",
+      "읽기 あしたは やすむ",
+      "해석 내일은 쉰다"
+    ].join("\n");
+
+    const parsed = parseDailyEntries("sentence", plainMulti);
+    expect(parsed.map(entry => [entry.title, entry.meaning])).toEqual([
+      ["今日疲れた", "오늘 피곤했어"],
+      ["明日は休む", "내일은 쉰다"]
+    ]);
+  });
+
+  it("does not split on #문법/#표현 section headings or preamble lines before the first #", () => {
+    const withHashSections = [
+      "# 今日疲れた",
+      "읽기 きょう つかれた",
+      "해석 오늘 피곤했어",
+      "## 문법",
+      "`疲れた` 완료형",
+      "#표현",
+      "`疲れた` 피곤하다"
+    ].join("\n");
+    const parsed = parseDailyEntries("sentence", withHashSections);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].grammar).toHaveLength(1);
+    expect(parsed[0].expressions).toHaveLength(1);
+
+    const preamble = "네, 분석해 드리겠습니다.\n# 犬\n읽기 いぬ\n해석 개";
+    expect(splitSentenceBlocks(preamble)).toHaveLength(1);
   });
 });

@@ -21,6 +21,113 @@ export function itemToRawText(item) {
 }
 
 
+const SECTION_HEADER_LINE = /^(?:#{1,6}\s*)?(?:-\s*)?(?:\*\*)?(?:단어장|문법|표현)(?:\*\*)?$/;
+const READING_OR_MEANING_LINE = /^(?:-\s*)?(?:\*\*)?(?:읽기|해석)(?:\*\*)?(?:\s|:|$)/;
+const HORIZONTAL_RULE_LINE = /^(?:-{3,}|\*{3,}|_{3,})$/;
+const QUOTED_OR_BULLET_TERM_LINE = /^(?:-\s*)?[`'"“‘]/;
+
+function nextNonEmptyLine(lines, startIndex) {
+  for (let index = startIndex; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim();
+    if (trimmed && !HORIZONTAL_RULE_LINE.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return "";
+}
+
+function startsNewSentenceBlock(trimmed, nextTrimmed, { currentHasHash, currentHasField }) {
+  if (!trimmed || HORIZONTAL_RULE_LINE.test(trimmed) || SECTION_HEADER_LINE.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith("#")) {
+    const body = trimmed.replace(/^#{1,6}\s*/, "").trim();
+    return Boolean(body) && !SECTION_HEADER_LINE.test(body) && (currentHasHash || currentHasField);
+  }
+  if (!currentHasField || READING_OR_MEANING_LINE.test(trimmed) || QUOTED_OR_BULLET_TERM_LINE.test(trimmed)) {
+    return false;
+  }
+  return Boolean(nextTrimmed && READING_OR_MEANING_LINE.test(nextTrimmed));
+}
+
+// Splits a multi-sentence paste (e.g. an AI reply repeating "# [일본어]" blocks,
+// or multiple plain "[일본어]\n읽기...\n해석..." blocks) into individual block
+// strings while leaving preamble text before the first "#" attached to block 0
+// so structure validation still rejects conversational preambles.
+export function splitSentenceBlocks(rawText) {
+  const original = text(rawText).trim();
+  if (!original) {
+    return [];
+  }
+  const lines = original.split(/\r?\n/);
+  const blocks = [];
+  let currentLines = [];
+  let currentHasHash = false;
+  let currentHasField = false;
+
+  const flush = () => {
+    const joined = currentLines.join("\n").trim();
+    if (joined) {
+      blocks.push(joined);
+    }
+    currentLines = [];
+    currentHasHash = false;
+    currentHasField = false;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!currentLines.length) {
+      if (!trimmed || HORIZONTAL_RULE_LINE.test(trimmed)) {
+        continue;
+      }
+      currentLines.push(line);
+      currentHasHash = trimmed.startsWith("#") && !SECTION_HEADER_LINE.test(trimmed);
+      currentHasField = READING_OR_MEANING_LINE.test(trimmed);
+      continue;
+    }
+
+    if (HORIZONTAL_RULE_LINE.test(trimmed)) {
+      const next = nextNonEmptyLine(lines, index + 1);
+      const nextAfterNext = next ? nextNonEmptyLine(lines, lines.findIndex((candidate, idx) => idx > index && candidate.trim() === next) + 1) : "";
+      if (next && startsNewSentenceBlock(next, nextAfterNext, { currentHasHash, currentHasField })) {
+        flush();
+        continue;
+      }
+    }
+
+    const next = nextNonEmptyLine(lines, index + 1);
+    if (startsNewSentenceBlock(trimmed, next, { currentHasHash, currentHasField })) {
+      flush();
+      currentLines.push(line);
+      currentHasHash = trimmed.startsWith("#") && !SECTION_HEADER_LINE.test(trimmed);
+      currentHasField = READING_OR_MEANING_LINE.test(trimmed);
+      continue;
+    }
+
+    currentLines.push(line);
+    if (READING_OR_MEANING_LINE.test(trimmed)) {
+      currentHasField = true;
+    }
+  }
+
+  flush();
+  return blocks;
+}
+
+export function parseDailyEntries(kind, rawText) {
+  const normalizedKind = normalizeDailyKind(kind);
+  const original = text(rawText).trim();
+  if (!original) {
+    return [];
+  }
+  if (normalizedKind !== "sentence") {
+    return [parseDailyEntry(normalizedKind, original)];
+  }
+  return splitSentenceBlocks(original).map(block => parseDailyEntry("sentence", block));
+}
+
 function sentenceTitleFromFirstLine(original) {
   const firstLine = text(original)
     .split(/\r?\n/)
@@ -64,9 +171,9 @@ function sectionedBulletLines(raw) {
 
   raw.split(/\r?\n/).forEach(line => {
     const trimmed = line.trim();
-    if (/^(?:-\s*)?(?:\*\*)?단어장(?:\*\*)?$/.test(trimmed)) section = "word";
-    if (/^(?:-\s*)?(?:\*\*)?문법(?:\*\*)?$/.test(trimmed)) section = "grammar";
-    if (/^(?:-\s*)?(?:\*\*)?표현(?:\*\*)?$/.test(trimmed)) section = "expression";
+    if (/^(?:#{1,6}\s*)?(?:-\s*)?(?:\*\*)?단어장(?:\*\*)?$/.test(trimmed)) section = "word";
+    if (/^(?:#{1,6}\s*)?(?:-\s*)?(?:\*\*)?문법(?:\*\*)?$/.test(trimmed)) section = "grammar";
+    if (/^(?:#{1,6}\s*)?(?:-\s*)?(?:\*\*)?표현(?:\*\*)?$/.test(trimmed)) section = "expression";
     if (/^(?:-\s*)?`.+`/.test(trimmed)) {
       result.push({ section, line: trimmed });
     }

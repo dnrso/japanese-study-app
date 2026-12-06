@@ -8,7 +8,9 @@ export const reviewIntervals = {
   "한달": 30
 };
 
-const reviewStates = ["오늘", ...Object.keys(reviewIntervals), "대기"];
+export const MASTERED_REVIEW = "마스터";
+
+const reviewStates = ["오늘", ...Object.keys(reviewIntervals), "대기", MASTERED_REVIEW];
 
 // An empty review is meaningful and must stay empty: source items carry
 // review "" by design, and the quiz's "변경 안 함" option sends "" to mean
@@ -34,6 +36,9 @@ function normalizeCompletionReview(value) {
   const review = normalizeReview(value);
   if (review === "오늘") {
     return "3일 후";
+  }
+  if (review === MASTERED_REVIEW) {
+    return MASTERED_REVIEW;
   }
   return reviewIntervals[review] ? review : "";
 }
