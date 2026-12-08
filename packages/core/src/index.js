@@ -520,15 +520,25 @@ export function sentenceQuizPlanCandidates({ items = [], entries = [] } = {}) {
   });
 }
 
-export const KANJI_CHAR_REGEX = /[一-龯々〆ヵヶ]/u;
+export const KANJI_CHAR_REGEX = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF々〆〇ヵヶ]/u;
 
 export function hasKanji(value) {
   return KANJI_CHAR_REGEX.test(String(value || ""));
 }
 
+function wordReadingCandidate(candidate) {
+  const reading = normalizeQuizAnswer(candidate?.reading);
+  if (reading) {
+    return reading;
+  }
+  const title = normalizeQuizAnswer(candidate?.title);
+  return title && !hasKanji(title) ? title : "";
+}
+
 // Builds the follow-up reading step for a kanji-containing word in the word
 // quiz: requires a distinct non-empty reading and at least 3 distinct
-// distractor readings across the word pool (preferring other kanji words first).
+// distractor readings across the word pool (preferring other kanji words first,
+// then kana-only words using their reading or kana title as fallback).
 export function buildWordReadingStep(item, items = [], random = Math.random) {
   if (!item || item.kind !== "word" || !hasKanji(item.title)) {
     return null;
@@ -538,17 +548,14 @@ export function buildWordReadingStep(item, items = [], random = Math.random) {
   if (!correctAnswer || correctAnswer === title) {
     return null;
   }
-  const otherWords = items.filter(candidate =>
-    candidate &&
-    candidate.kind === "word" &&
-    candidate.id !== item.id &&
-    normalizeQuizAnswer(candidate.reading) &&
-    normalizeQuizAnswer(candidate.reading) !== correctAnswer
-  );
-  const kanjiReadings = shuffle(otherWords.filter(candidate => hasKanji(candidate.title)), random)
-    .map(candidate => normalizeQuizAnswer(candidate.reading));
-  const otherReadings = shuffle(otherWords.filter(candidate => !hasKanji(candidate.title)), random)
-    .map(candidate => normalizeQuizAnswer(candidate.reading));
+  const otherWords = items
+    .filter(candidate => candidate && candidate.kind === "word" && candidate.id !== item.id)
+    .map(candidate => ({ candidate, reading: wordReadingCandidate(candidate) }))
+    .filter(entry => entry.reading && entry.reading !== correctAnswer);
+  const kanjiReadings = shuffle(otherWords.filter(entry => hasKanji(entry.candidate.title)), random)
+    .map(entry => entry.reading);
+  const otherReadings = shuffle(otherWords.filter(entry => !hasKanji(entry.candidate.title)), random)
+    .map(entry => entry.reading);
   const distractors = [...kanjiReadings, ...otherReadings]
     .filter((reading, index, list) => list.indexOf(reading) === index)
     .slice(0, 3);

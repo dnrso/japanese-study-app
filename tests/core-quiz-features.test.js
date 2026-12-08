@@ -226,7 +226,8 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
     });
     expect(kanjiQ.readingStep).toBeUndefined();
 
-    // Fewer than 4 distinct readings in the word pool: safely degrades to 1-step.
+    // Fewer than 4 distinct readings in the word pool (kanji words with empty
+    // readings cannot supply reading distractors): safely degrades to 1-step.
     const fewReadings = [
       { id: "a1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨" },
       { id: "a2", kind: "word", title: "学校", reading: "がっこう", meaning: "학교" },
@@ -242,6 +243,28 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
       itemId: "a1"
     });
     expect(singleStepQ.readingStep).toBeUndefined();
+
+    // Kana-only words with empty `reading` still contribute their kana `title`
+    // as reading distractors so kanji words keep the 2-step reading quiz.
+    const kanaFallbackPool = [
+      { id: "k1", kind: "word", title: "天気", reading: "てんき", meaning: "날씨" },
+      { id: "k2", kind: "word", title: "ありがとう", reading: "", meaning: "고맙다" },
+      { id: "k3", kind: "word", title: "テレビ", reading: "", meaning: "텔레비전" },
+      { id: "k4", kind: "word", title: "コーヒー", reading: "", meaning: "커피" }
+    ];
+    const kanaFallbackQ = core.buildQuizQuestion({
+      items: kanaFallbackPool,
+      kind: "word",
+      mode: "meaningToJp",
+      forwardMode: "jpToMeaning",
+      reverseMode: "meaningToJp",
+      itemId: "k1"
+    });
+    expect(kanaFallbackQ.readingStep?.correctAnswer).toBe("てんき");
+    expect(kanaFallbackQ.readingStep?.choices).toHaveLength(4);
+    expect([...kanaFallbackQ.readingStep.choices].sort()).toEqual(["ありがとう", "てんき", "コーヒー", "テレビ"].sort());
+    expect(core.hasKanji("二〇〇〇年")).toBe(true);
+    expect(core.hasKanji("福")).toBe(true);
   });
 
   it("removes jpToReading and kanjiToReading standalone radio options from the quiz template", () => {
@@ -430,6 +453,24 @@ describe("integrated 2-step kanji word reading & removed standalone reading radi
         await submitQuizChoice("word", "고맙다", c4.ctx);
         expect(c4.ctx.getWordQuiz().answered).toBe(true);
       }
+
+      // Case 5: meaningToJp (뜻 → 일본어) runs step 1 (word) -> step 2 (reading) for kanji words.
+      const c5 = makeCtx();
+      c5.ctx.wordQuizMode = "meaningToJp";
+      startQuiz("word", c5.ctx, { scope: { title: "t", questionIds: ["w1"] } });
+      const mStep1Html = renderWordQuizPage({ quiz: c5.ctx.getWordQuiz(), helpers }).html.wordQuizPanel;
+      expect(mStep1Html).toContain("1/2단계 · 일본어 고르기");
+      expect(mStep1Html).toContain("날씨");
+      await submitQuizChoice("word", "天気", c5.ctx);
+      expect(c5.ctx.getWordQuiz().stage).toBe("reading");
+      expect(c5.ctx.getWordQuiz().answered).toBe(false);
+      const mStep2Html = renderWordQuizPage({ quiz: c5.ctx.getWordQuiz(), helpers }).html.wordQuizPanel;
+      expect(mStep2Html).toContain("2/2단계 · 읽기 고르기");
+      expect(mStep2Html).toContain("1단계(단어) 정답");
+      await submitQuizChoice("word", "てんき", c5.ctx);
+      expect(c5.ctx.getWordQuiz().result).toMatchObject({ correct: true, stage1Correct: true, readingCorrect: true });
+      const mDoneHtml = renderWordQuizPage({ quiz: c5.ctx.getWordQuiz(), helpers }).html.wordQuizPanel;
+      expect(mDoneHtml).toContain("단어·읽기 모두 정답");
     } finally {
       vi.unstubAllGlobals();
     }
