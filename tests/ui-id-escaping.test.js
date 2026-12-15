@@ -141,7 +141,7 @@ describe("record ids rendered into HTML attributes", () => {
     expect(injectedAttributes(html)).toEqual([]);
     expect(html).not.toContain(HOSTILE_ID);
     expect(html).toContain(`data-item-id="${escapeHtml(HOSTILE_ID)}"`);
-    expect(html).not.toContain("data-delete-item");
+    expect(html).toContain(`data-delete-item="${escapeHtml(HOSTILE_ID)}"`);
     expect(html).toContain(`data-review-select="${escapeHtml(HOSTILE_ID)}"`);
   });
 
@@ -181,7 +181,7 @@ describe("record ids rendered into HTML attributes", () => {
     expect(injectedAttributes(html)).toEqual([]);
     expect(html).not.toContain(HOSTILE_ID);
     expect(html).toContain(`data-edit-item="${escapeHtml(HOSTILE_ID)}"`);
-    expect(html).not.toContain("data-delete-item");
+    expect(html).toContain(`data-delete-item="${escapeHtml(HOSTILE_ID)}"`);
     expect(html).toContain(`data-review-select="${escapeHtml(HOSTILE_ID)}"`);
     expect(html).toContain(`data-jump-sentence="${escapeHtml(HOSTILE_ID)}"`);
   });

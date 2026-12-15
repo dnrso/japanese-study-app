@@ -400,18 +400,78 @@ export function createTodayController(ctx) {
     });
   }
 
+  function formatPreviewTitles(items, limit = 6) {
+    const titles = items.map(item => String(item.title || "").trim()).filter(Boolean);
+    if (!titles.length) {
+      return "";
+    }
+    if (titles.length <= limit) {
+      return titles.join(", ");
+    }
+    return `${titles.slice(0, limit).join(", ")} 외 ${titles.length - limit}개`;
+  }
+
   async function deleteDailyEntry(id) {
     const state = ctx.getState();
-    const entry = (state.allDailyEntries || state.dailyEntries).find(candidate => candidate.id === id);
+    const entries = state.allDailyEntries || state.dailyEntries || [];
+    const entry = entries.find(candidate => candidate.id === id);
     if (!entry) {
       return;
     }
+    const { removable, shared } = core.linkedRegisteredItemsForDailyEntry({
+      entryId: id,
+      entries,
+      items: state.items || []
+    });
+
+    let deleteLinkedItems = false;
+    if (removable.length > 0 && typeof ctx.confirmModal?.confirmWithOption === "function") {
+      const rawTitle = String(entry.title || "").replace(/\s+/g, " ").trim();
+      const shortTitle = rawTitle.length > 36 ? `${rawTitle.slice(0, 36).trimEnd()}…` : rawTitle;
+      const unit = entry.kind === "sentence" ? "문장" : "기록";
+      const summary = core.formatLinkedItemsSummary(removable);
+      const preview = formatPreviewTitles(removable);
+      const sharedPreview = formatPreviewTitles(shared, 4);
+      const { confirmed, checked } = await ctx.confirmModal.confirmWithOption({
+        title: `${unit} 삭제`,
+        message: shortTitle
+          ? `'${shortTitle}' ${unit}을 삭제할까요?\n기본으로 이 ${unit}만 삭제되며, 아래 옵션을 선택하면 연결된 등록 항목도 함께 삭제됩니다.`
+          : `이 ${unit}을 삭제할까요?\n기본으로 이 ${unit}만 삭제되며, 아래 옵션을 선택하면 연결된 등록 항목도 함께 삭제됩니다.`,
+        optionLabel: `연결된 등록 항목도 함께 삭제 (${summary})`,
+        optionDetail: preview ? `삭제 대상: ${preview}` : "",
+        optionHint: shared.length
+          ? `다른 문장이나 단어에서도 사용 중인 ${shared.length}개 항목(${sharedPreview})은 유지됩니다.`
+          : "",
+        defaultChecked: false,
+        confirmLabel: "삭제",
+        cancelLabel: "취소",
+        tone: "danger"
+      });
+      if (!confirmed) {
+        return;
+      }
+      deleteLinkedItems = checked;
+    }
+
     const selectedDate = ctx.getSelectedDate();
-    ctx.setState(await ctx.store.deleteDailyEntry(id, selectedDate));
+    ctx.setState(
+      deleteLinkedItems
+        ? await ctx.store.deleteDailyEntry(id, selectedDate, { deleteLinkedItems: true })
+        : await ctx.store.deleteDailyEntry(id, selectedDate)
+    );
     invalidate(DAILY_MUTATION_PAGES);
+    const shortToastTitle = String(entry.title || "").replace(/\s+/g, " ").trim();
+    const truncated = shortToastTitle.length > 24 ? `${shortToastTitle.slice(0, 24).trimEnd()}…` : shortToastTitle;
     ctx.showDeleteUndoToast({
       kind: "dailyEntry",
       label: entry.title,
+      ...(deleteLinkedItems
+        ? {
+            message: truncated
+              ? `'${truncated}' 기록과 연결된 등록 항목 ${removable.length}개를 삭제했습니다.`
+              : `기록과 연결된 등록 항목 ${removable.length}개를 삭제했습니다.`
+          }
+        : {}),
       onUndo: async () => {
         ctx.setState(await ctx.store.restoreDailyEntry(id, ctx.getSelectedDate()));
         invalidate(DAILY_MUTATION_PAGES);

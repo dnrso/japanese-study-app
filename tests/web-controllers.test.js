@@ -313,6 +313,91 @@ describe("targeted page invalidation and kanji helpers", () => {
     );
   });
 
+  it("offers optional linked-item deletion only when a sentence has removable registered items", async () => {
+    const s1 = { id: "s1", kind: "sentence", title: "今日は天気がいい", studyDate: "2026-12-15", sourceSentences: [] };
+    const w1 = { id: "e-w1", kind: "word", parentId: "s1", title: "天気", studyDate: "2026-12-15", sourceSentences: [{ id: "s1", title: s1.title, studyDate: "2026-12-15" }] };
+    const wShared = { id: "e-w2", kind: "word", parentId: "s1", title: "今日", studyDate: "2026-12-15", sourceSentences: [{ id: "s1", title: s1.title, studyDate: "2026-12-15" }] };
+    const s2 = { id: "s2", kind: "sentence", title: "今日も頑張る", studyDate: "2026-12-15", sourceSentences: [] };
+    const wShared2 = { id: "e-w3", kind: "word", parentId: "s2", title: "今日", studyDate: "2026-12-15", sourceSentences: [{ id: "s2", title: s2.title, studyDate: "2026-12-15" }] };
+    const unregistered = { id: "s3", kind: "sentence", title: "未登録の文", studyDate: "2026-12-15", sourceSentences: [] };
+
+    let state = {
+      allDailyEntries: [s1, w1, wShared, s2, wShared2, unregistered],
+      dailyEntries: [s1, w1, wShared, s2, wShared2, unregistered],
+      items: [
+        { id: "item-w1", kind: "word", title: "天気", kanji: "天, 気", source: s1.title },
+        { id: "item-k1", kind: "kanji", title: "気", source: "天気" },
+        { id: "item-w2", kind: "word", title: "今日", source: s1.title },
+        { id: "item-s1", kind: "sentence", title: s1.title }
+      ]
+    };
+
+    const confirmModal = {
+      confirmWithOption: vi.fn()
+        .mockResolvedValueOnce({ confirmed: false, checked: false })
+        .mockResolvedValueOnce({ confirmed: true, checked: false })
+        .mockResolvedValueOnce({ confirmed: true, checked: true })
+    };
+    const store = {
+      deleteDailyEntry: vi.fn(async () => state),
+      restoreDailyEntry: vi.fn(async () => state)
+    };
+    const undoToasts = [];
+    const ctrl = createTodayController({
+      byId: () => null,
+      store,
+      sync: {},
+      toast: { show: vi.fn() },
+      confirmModal,
+      taskModal: { open: vi.fn() },
+      sentenceModal: { open: vi.fn() },
+      getState: () => state,
+      setState: next => { state = next; },
+      getSelectedDate: () => "2026-12-15",
+      setSelectedDate: vi.fn(),
+      getCalendarMonth: () => "2026-12",
+      setCalendarMonth: vi.fn(),
+      getAccountSession: () => null,
+      dailyEntriesForSelectedDate: () => state.dailyEntries,
+      dailyEntriesByKind: () => [],
+      linkedEntriesForSentence: () => [],
+      applyPagePatch: vi.fn(),
+      renderHelpers: () => ({}),
+      renderAll: vi.fn(),
+      invalidatePages: vi.fn(),
+      refreshState: vi.fn(),
+      nextId: () => "id",
+      showDeleteUndoToast: payload => { undoToasts.push(payload); }
+    });
+
+    // 1) Unregistered sentence deletes immediately without opening confirmModal.
+    await ctrl.deleteDailyEntry("s3");
+    expect(confirmModal.confirmWithOption).not.toHaveBeenCalled();
+    expect(store.deleteDailyEntry).toHaveBeenCalledWith("s3", "2026-12-15");
+
+    // 2) Registered sentence: cancelling aborts without calling store.deleteDailyEntry.
+    await ctrl.deleteDailyEntry("s1");
+    expect(confirmModal.confirmWithOption).toHaveBeenCalledTimes(1);
+    expect(confirmModal.confirmWithOption.mock.calls[0][0]).toMatchObject({
+      title: "문장 삭제",
+      defaultChecked: false,
+      optionLabel: expect.stringContaining("단어 1 · 한자 1 · 복습 문장 1"),
+      optionHint: expect.stringContaining("今日")
+    });
+    expect(store.deleteDailyEntry).toHaveBeenCalledTimes(1);
+
+    // 3) Confirming with checkbox unchecked deletes only the daily entry.
+    await ctrl.deleteDailyEntry("s1");
+    expect(store.deleteDailyEntry).toHaveBeenLastCalledWith("s1", "2026-12-15");
+
+    // 4) Confirming with checkbox checked cascades deletion to linked items and wires Undo.
+    await ctrl.deleteDailyEntry("s1");
+    expect(store.deleteDailyEntry).toHaveBeenLastCalledWith("s1", "2026-12-15", { deleteLinkedItems: true });
+    expect(undoToasts.at(-1).message).toContain("연결된 등록 항목 3개");
+    await undoToasts.at(-1).onUndo();
+    expect(store.restoreDailyEntry).toHaveBeenCalledWith("s1", "2026-12-15");
+  });
+
   it("handles review queue keyboard shortcuts (Space reveal, 1 다시 defer, Enter recommended, 7 마스터, S speak)", async () => {
     let state = {
       items: [

@@ -377,6 +377,78 @@ describe("dialog controllers", () => {
     expect(await p3).toBe(false);
   });
 
+  it("confirmDialog.confirmWithOption toggles checkbox state, resets on plain confirm, and handles cancel", async () => {
+    const dialog = createFakeElement("dialog");
+    const form = createFakeElement("form");
+    const cancelBtn = createFakeElement("button");
+    const confirmBtn = createFakeElement("button");
+    const titleEl = createFakeElement("h2");
+    const messageEl = createFakeElement("p");
+    const optionWrap = createFakeElement("div", { hidden: true });
+    const checkbox = createFakeElement("input", { checked: false });
+    const optionLabelEl = createFakeElement("span");
+    const optionDetailEl = createFakeElement("p", { hidden: true });
+    const optionHintEl = createFakeElement("p", { hidden: true });
+    const elements = new Map([
+      ["confirmDialog", dialog],
+      ["confirmDialogForm", form],
+      ["confirmDialogCancel", cancelBtn],
+      ["confirmDialogConfirm", confirmBtn],
+      ["confirmDialogTitle", titleEl],
+      ["confirmDialogMessage", messageEl],
+      ["confirmDialogOption", optionWrap],
+      ["confirmDialogCheckbox", checkbox],
+      ["confirmDialogOptionLabel", optionLabelEl],
+      ["confirmDialogOptionDetail", optionDetailEl],
+      ["confirmDialogOptionHint", optionHintEl]
+    ]);
+    const modal = createConfirmDialog({ byId: id => elements.get(id) });
+    modal.bind();
+
+    const p1 = modal.confirmWithOption({
+      title: "문장 삭제",
+      message: "삭제할까요?",
+      optionLabel: "연결된 등록 항목도 함께 삭제 (단어 1)",
+      optionDetail: "삭제 대상: 天気",
+      optionHint: "공유 항목 1개 유지",
+      defaultChecked: false,
+      tone: "danger"
+    });
+    expect(optionWrap.hidden).toBe(false);
+    expect(checkbox.checked).toBe(false);
+    expect(optionLabelEl.textContent).toContain("단어 1");
+    expect(optionDetailEl.hidden).toBe(false);
+    expect(optionHintEl.hidden).toBe(false);
+    checkbox.checked = true;
+    form.dispatchEvent({ type: "submit" });
+    expect(await p1).toEqual({ confirmed: true, checked: true });
+    expect(optionWrap.hidden).toBe(true);
+
+    const p2 = modal.confirmWithOption({
+      title: "문장 삭제",
+      message: "삭제할까요?",
+      optionLabel: "연결된 등록 항목도 함께 삭제",
+      defaultChecked: false
+    });
+    form.dispatchEvent({ type: "submit" });
+    expect(await p2).toEqual({ confirmed: true, checked: false });
+
+    const p3 = modal.confirmWithOption({
+      title: "문장 삭제",
+      message: "삭제할까요?",
+      optionLabel: "연결된 등록 항목도 함께 삭제",
+      defaultChecked: true
+    });
+    cancelBtn.click();
+    expect(await p3).toEqual({ confirmed: false, checked: false });
+    expect(optionWrap.hidden).toBe(true);
+
+    const p4 = modal.confirm({ title: "일반 확인", message: "진행할까요?" });
+    expect(optionWrap.hidden).toBe(true);
+    form.dispatchEvent({ type: "submit" });
+    expect(await p4).toBe(true);
+  });
+
   it("taskDialog validates inline without closing and submits normalized values", async () => {
     const titleInput = createFakeElement("input");
     const tagInput = createFakeElement("input");

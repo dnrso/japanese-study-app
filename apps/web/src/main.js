@@ -134,10 +134,10 @@ const itemModal = createItemDialog({
   escapeHtml
 });
 
-function showDeleteUndoToast({ kind, label, onUndo }) {
+function showDeleteUndoToast({ kind, label, message, onUndo }) {
   const token = { onUndo };
   deleteUndoToken = token;
-  toast.show(formatDeleteUndoMessage(kind, label), {
+  toast.show(message || formatDeleteUndoMessage(kind, label), {
     tone: "info",
     durationMs: DELETE_UNDO_MS,
     actionLabel: "실행 취소",
@@ -236,6 +236,7 @@ const todayController = createTodayController({
   store,
   sync,
   toast,
+  confirmModal,
   taskModal,
   sentenceModal,
   getState: () => state,
