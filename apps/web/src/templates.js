@@ -423,6 +423,14 @@ function confirmDialogTemplate() {
       <form method="dialog" id="confirmDialogForm">
         <h2 class="panel-title" id="confirmDialogTitle">확인</h2>
         <p class="confirm-dialog-message" id="confirmDialogMessage"></p>
+        <div class="confirm-dialog-option" id="confirmDialogOption" hidden>
+          <label class="confirm-dialog-checkbox">
+            <input type="checkbox" id="confirmDialogCheckbox" />
+            <span id="confirmDialogOptionLabel"></span>
+          </label>
+          <p class="confirm-dialog-option-detail" id="confirmDialogOptionDetail" hidden></p>
+          <p class="confirm-dialog-option-hint" id="confirmDialogOptionHint" hidden></p>
+        </div>
         <div class="item-dialog-actions">
           <button class="ghost-btn" type="button" value="cancel" id="confirmDialogCancel">취소</button>
           <button class="primary-btn" type="submit" value="confirm" id="confirmDialogConfirm">확인</button>

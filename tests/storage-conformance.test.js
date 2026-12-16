@@ -901,6 +901,82 @@ describe("storage conformance: storage-idb", () => {
     expect(await caught(() => store.restoreDailyEntry(null, studyDate))).toBeNull();
   });
 
+  it("deleteDailyEntry(..., { deleteLinkedItems: true }) removes exclusive registered items, keeps shared ones, and restores all on undo", async () => {
+    const store = await adapter.create();
+    const raw1 = [
+      "# 今日は天気がいい",
+      "읽기 きょうは てんきが いい",
+      "해석 오늘은 날씨가 좋다",
+      "단어장",
+      "- `天気` (てんき) 날씨 | 한자=天 (하늘 천), 気 (기운 기) | 품사=명사 | 문자=한자",
+      "- `今日` (きょう) 오늘 | 한자=今 (이제 금), 日 (날 일) | 품사=명사 | 문자=한자",
+      "문법",
+      "- `〜がいい` ~이 좋다",
+      "표현",
+      "- `天気がいい` (てんきがいい) 날씨가 좋다"
+    ].join("\n");
+    const raw2 = [
+      "# 今日も頑張る",
+      "읽기 きょうも がんばる",
+      "해석 오늘도 힘내다",
+      "단어장",
+      "- `今日` (きょう) 오늘 | 한자=今 (이제 금), 日 (날 일) | 품사=명사 | 문자=한자",
+      "- `天国` (てんごく) 천국 | 한자=天 (하늘 천), 国 (나라 국) | 품사=명사 | 문자=한자"
+    ].join("\n");
+
+    const s1Added = await store.addDailyEntry({ kind: "sentence", studyDate, rawText: raw1 });
+    const s1 = s1Added.dailyEntries.find(entry => entry.kind === "sentence" && entry.title === "今日は天気がいい");
+    const s1Ids = s1Added.dailyEntries.filter(entry => entry.id === s1.id || entry.parentId === s1.id).map(entry => entry.id);
+    await store.registerDailyEntries(s1Ids, studyDate);
+
+    const otherDate = "2026-07-10";
+    const s2Added = await store.addDailyEntry({ kind: "sentence", studyDate: otherDate, rawText: raw2 });
+    const s2 = s2Added.dailyEntries.find(entry => entry.kind === "sentence" && entry.title === "今日も頑張る");
+    const s2Ids = s2Added.dailyEntries.filter(entry => entry.id === s2.id || entry.parentId === s2.id).map(entry => entry.id);
+    await store.registerDailyEntries(s2Ids, otherDate);
+
+    // Unrelated item deleted BEFORE s1 must stay deleted when s1 is restored.
+    await store.upsertItem({ id: "old-item", kind: "word", title: "古い", meaning: "오래된", studyDate });
+    await store.deleteItem("old-item", studyDate);
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    // Delete s1 with deleteLinkedItems: true.
+    const afterCascade = await store.deleteDailyEntry(s1.id, studyDate, { deleteLinkedItems: true });
+    const remainingKeys = new Set(afterCascade.items.map(item => `${item.kind}::${item.title}`));
+
+    // Exclusive items from s1 are removed: 天気, 気 (only used by 天気), 〜がいい, 天気がいい, and the review sentence.
+    expect(remainingKeys.has("word::天気")).toBe(false);
+    expect(remainingKeys.has("kanji::気")).toBe(false);
+    expect(remainingKeys.has("grammar::〜がいい")).toBe(false);
+    expect(remainingKeys.has("expression::天気がいい")).toBe(false);
+    expect(remainingKeys.has("sentence::今日は天気がいい")).toBe(false);
+
+    // Shared items are preserved: 今日 (also in s2), 天 (also used by 天国), 今/日 (used by 今日), 天国, s2 review sentence.
+    expect(remainingKeys.has("word::今日")).toBe(true);
+    expect(remainingKeys.has("kanji::天")).toBe(true);
+    expect(remainingKeys.has("kanji::今")).toBe(true);
+    expect(remainingKeys.has("kanji::日")).toBe(true);
+    expect(remainingKeys.has("word::天国")).toBe(true);
+    expect(remainingKeys.has("sentence::今日も頑張る")).toBe(true);
+
+    // Undo restores the sentence, children, links AND the cascaded registered items (without resurrecting old-item).
+    const restored = await store.restoreDailyEntry(s1.id, studyDate);
+    const restoredKeys = new Set(restored.items.map(item => `${item.kind}::${item.title}`));
+    expect(restored.dailyEntries.some(entry => entry.id === s1.id)).toBe(true);
+    expect(restoredKeys.has("word::天気")).toBe(true);
+    expect(restoredKeys.has("kanji::気")).toBe(true);
+    expect(restoredKeys.has("grammar::〜がいい")).toBe(true);
+    expect(restoredKeys.has("expression::天気がいい")).toBe(true);
+    expect(restoredKeys.has("sentence::今日は天気がいい")).toBe(true);
+    expect(restored.items.some(item => item.id === "old-item")).toBe(false);
+
+    // Default delete (deleteLinkedItems omitted/false) keeps registered items intact.
+    const afterPlainDelete = await store.deleteDailyEntry(s1.id, studyDate);
+    const plainKeys = new Set(afterPlainDelete.items.map(item => `${item.kind}::${item.title}`));
+    expect(plainKeys.has("word::天気")).toBe(true);
+    expect(plainKeys.has("sentence::今日は天気がいい")).toBe(true);
+  });
+
   it("registerDailyEntries() turns a daily entry into an item, marks it registered and reports duplicates", async () => {
     const { store, child } = await storeWithSentence();
     const wordEntry = child("word");

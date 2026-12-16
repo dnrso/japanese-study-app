@@ -303,13 +303,39 @@ export function createToastController({
  * Promise-based in-app confirmation modal backed by #confirmDialog.
  */
 export function createConfirmDialog({ byId } = {}) {
-  let pendingResolve = null;
+  let pending = null;
 
-  function settle(result) {
-    const resolve = pendingResolve;
-    pendingResolve = null;
-    if (resolve) {
-      resolve(Boolean(result));
+  function resetOptionUi() {
+    const optionWrap = byId("confirmDialogOption");
+    const checkbox = byId("confirmDialogCheckbox");
+    const optionLabelEl = byId("confirmDialogOptionLabel");
+    const optionDetailEl = byId("confirmDialogOptionDetail");
+    const optionHintEl = byId("confirmDialogOptionHint");
+    if (optionWrap) optionWrap.hidden = true;
+    if (checkbox) checkbox.checked = false;
+    if (optionLabelEl) optionLabelEl.textContent = "";
+    if (optionDetailEl) {
+      optionDetailEl.textContent = "";
+      optionDetailEl.hidden = true;
+    }
+    if (optionHintEl) {
+      optionHintEl.textContent = "";
+      optionHintEl.hidden = true;
+    }
+  }
+
+  function settle(confirmed) {
+    const active = pending;
+    pending = null;
+    const checked = Boolean(confirmed) && Boolean(byId("confirmDialogCheckbox")?.checked);
+    resetOptionUi();
+    if (!active) {
+      return;
+    }
+    if (active.withOption) {
+      active.resolve({ confirmed: Boolean(confirmed), checked });
+    } else {
+      active.resolve(Boolean(confirmed));
     }
   }
 
@@ -333,14 +359,19 @@ export function createConfirmDialog({ byId } = {}) {
     });
   }
 
-  function confirm({
+  function openConfirm({
     title = "확인",
     message = "",
     confirmLabel = "확인",
     cancelLabel = "취소",
-    tone = "primary"
+    tone = "primary",
+    withOption = false,
+    optionLabel = "",
+    optionDetail = "",
+    optionHint = "",
+    defaultChecked = false
   } = {}) {
-    if (pendingResolve) {
+    if (pending) {
       settle(false);
     }
     const dialog = byId("confirmDialog");
@@ -349,7 +380,7 @@ export function createConfirmDialog({ byId } = {}) {
     const cancelBtn = byId("confirmDialogCancel");
     const confirmBtn = byId("confirmDialogConfirm");
     if (!dialog) {
-      return Promise.resolve(false);
+      return Promise.resolve(withOption ? { confirmed: false, checked: false } : false);
     }
 
     if (titleEl) {
@@ -365,17 +396,47 @@ export function createConfirmDialog({ byId } = {}) {
       confirmBtn.textContent = confirmLabel;
       confirmBtn.className = tone === "danger" ? "danger-btn danger-solid-btn" : "primary-btn";
     }
+
+    const optionWrap = byId("confirmDialogOption");
+    const checkbox = byId("confirmDialogCheckbox");
+    const optionLabelEl = byId("confirmDialogOptionLabel");
+    const optionDetailEl = byId("confirmDialogOptionDetail");
+    const optionHintEl = byId("confirmDialogOptionHint");
+    if (withOption && optionWrap) {
+      optionWrap.hidden = false;
+      if (checkbox) checkbox.checked = Boolean(defaultChecked);
+      if (optionLabelEl) optionLabelEl.textContent = optionLabel;
+      if (optionDetailEl) {
+        optionDetailEl.textContent = optionDetail;
+        optionDetailEl.hidden = !optionDetail;
+      }
+      if (optionHintEl) {
+        optionHintEl.textContent = optionHint;
+        optionHintEl.hidden = !optionHint;
+      }
+    } else {
+      resetOptionUi();
+    }
+
     dialog.returnValue = "";
 
     return new Promise(resolve => {
-      pendingResolve = resolve;
+      pending = { resolve, withOption };
       dialog.showModal();
       // Keep focus on Cancel for destructive confirmations so a stray Enter cannot wipe data.
       (tone === "danger" ? cancelBtn : confirmBtn)?.focus?.();
     });
   }
 
-  return { bind, confirm };
+  function confirm(options = {}) {
+    return openConfirm({ ...options, withOption: false });
+  }
+
+  function confirmWithOption(options = {}) {
+    return openConfirm({ ...options, withOption: true });
+  }
+
+  return { bind, confirm, confirmWithOption };
 }
 
 /**

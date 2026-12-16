@@ -3,6 +3,7 @@ import {
   createSampleState,
   itemToRawText,
   kindLabel,
+  linkedRegisteredItemsForDailyEntry,
   normalizeDailyKind,
   normalizeDate,
   normalizeDeletedAt,
@@ -297,13 +298,17 @@ export function createIdbStorage(options = {}) {
     return getState(studyDate || entry.studyDate);
   }
 
-  async function deleteDailyEntry(id, studyDate = todayKey()) {
+  async function deleteDailyEntry(id, studyDate = todayKey(), options = {}) {
     const entry = await getValue("dailyEntries", id);
     if (!entry || entry.deletedAt) {
       return getState(studyDate);
     }
-    const allEntries = await getAll("dailyEntries");
-    const allLinks = await getAll("dailyEntryLinks");
+    const deleteLinkedItems = Boolean(options && typeof options === "object" && options.deleteLinkedItems);
+    const [allEntries, allLinks, allItems] = await Promise.all([
+      getAll("dailyEntries"),
+      getAll("dailyEntryLinks"),
+      deleteLinkedItems ? getAll("items") : Promise.resolve([])
+    ]);
     const removeIds = new Set([id]);
     if (entry.kind === "sentence") {
       allEntries
@@ -311,8 +316,20 @@ export function createIdbStorage(options = {}) {
         .forEach(candidate => removeIds.add(candidate.id));
     }
 
+    const linkedItemsToRemove = deleteLinkedItems
+      ? linkedRegisteredItemsForDailyEntry({
+          entryId: id,
+          entries: allEntries,
+          links: allLinks,
+          items: allItems
+        }).removable
+      : [];
+
     const tombstoneAt = now();
-    await runTransaction(["dailyEntries", "dailyEntryLinks"], "readwrite", transaction => {
+    const txStores = linkedItemsToRemove.length
+      ? ["dailyEntries", "dailyEntryLinks", "items"]
+      : ["dailyEntries", "dailyEntryLinks"];
+    await runTransaction(txStores, "readwrite", transaction => {
       const entryStore = transaction.objectStore("dailyEntries");
       const linkStore = transaction.objectStore("dailyEntryLinks");
       removeIds.forEach(removeId => {
@@ -324,14 +341,21 @@ export function createIdbStorage(options = {}) {
       allLinks
         .filter(link => (removeIds.has(link.entryId) || removeIds.has(link.sentenceId)) && !link.deletedAt)
         .forEach(link => linkStore.put({ ...link, deletedAt: tombstoneAt, updatedAt: tombstoneAt }));
+      if (linkedItemsToRemove.length) {
+        const itemStore = transaction.objectStore("items");
+        linkedItemsToRemove.forEach(item => {
+          itemStore.put({ ...item, deletedAt: tombstoneAt, updatedAt: tombstoneAt });
+        });
+      }
     });
 
     return getState(studyDate || entry.studyDate);
   }
 
   // Undo for deleteDailyEntry: clears deletedAt on the entry, its cascaded
-  // children and its links only where they share the exact tombstone timestamp
-  // written by that delete, bumping updatedAt so the restore wins a sync merge.
+  // children, links and any linked registered items only where they share the
+  // exact tombstone timestamp written by that delete, bumping updatedAt so the
+  // restore wins a sync merge.
   async function restoreDailyEntry(id, studyDate = todayKey()) {
     const entryId = typeof id === "string" ? id : "";
     const entry = entryId ? await getValue("dailyEntries", entryId) : null;
@@ -339,17 +363,24 @@ export function createIdbStorage(options = {}) {
       return getState(studyDate);
     }
     const tombstoneAt = entry.deletedAt;
-    const allEntries = await getAll("dailyEntries");
-    const allLinks = await getAll("dailyEntryLinks");
+    const [allEntries, allLinks, allItems] = await Promise.all([
+      getAll("dailyEntries"),
+      getAll("dailyEntryLinks"),
+      getAll("items")
+    ]);
     const restoreIds = new Set([entryId]);
     if (entry.kind === "sentence") {
       allEntries
         .filter(candidate => candidate.parentId === entryId && candidate.deletedAt === tombstoneAt)
         .forEach(candidate => restoreIds.add(candidate.id));
     }
+    const itemsToRestore = allItems.filter(item => item.deletedAt === tombstoneAt);
 
     const restoredAt = now();
-    await runTransaction(["dailyEntries", "dailyEntryLinks"], "readwrite", transaction => {
+    const txStores = itemsToRestore.length
+      ? ["dailyEntries", "dailyEntryLinks", "items"]
+      : ["dailyEntries", "dailyEntryLinks"];
+    await runTransaction(txStores, "readwrite", transaction => {
       const entryStore = transaction.objectStore("dailyEntries");
       const linkStore = transaction.objectStore("dailyEntryLinks");
       restoreIds.forEach(restoreId => {
@@ -361,7 +392,16 @@ export function createIdbStorage(options = {}) {
       allLinks
         .filter(link => (restoreIds.has(link.entryId) || restoreIds.has(link.sentenceId)) && link.deletedAt === tombstoneAt)
         .forEach(link => linkStore.put({ ...link, deletedAt: null, updatedAt: restoredAt }));
+      if (itemsToRestore.length) {
+        const itemStore = transaction.objectStore("items");
+        itemsToRestore.forEach(item => {
+          itemStore.put({ ...item, deletedAt: null, updatedAt: restoredAt });
+        });
+      }
     });
+    if (itemsToRestore.length) {
+      markDuePromotionDirty();
+    }
 
     return getState(studyDate || entry.studyDate);
   }

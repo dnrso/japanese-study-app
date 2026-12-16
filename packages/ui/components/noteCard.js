@@ -87,6 +87,7 @@ export function noteCard(item, reviewOptions, helpers, options = {}) {
         <div class="note-card-actions">
           ${reviewSelect}
           <button class="icon-btn row-action-btn" type="button" data-edit-item="${id}" title="수정" aria-label="수정">${icon("pencil")}</button>
+          <button class="icon-btn row-delete-btn" type="button" data-delete-item="${id}" title="삭제" aria-label="삭제">${icon("trash")}</button>
         </div>
       </div>
       ${reading ? `<p class="note-card-reading" lang="ja">${highlight(reading)}</p>` : ""}

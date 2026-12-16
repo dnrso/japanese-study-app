@@ -9,6 +9,7 @@
 //
 // dailyEntryParser.js is the one daily-entry text parser, and sampleState.js is
 // the one "샘플 데이터" seed that resetSampleData() restores.
+export * from "./dailyEntryDeletion.js";
 export * from "./dailyEntryParser.js";
 export * from "./dates.js";
 export * from "./kinds.js";

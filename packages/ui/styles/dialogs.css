@@ -32,6 +32,54 @@
   overflow-wrap: anywhere;
 }
 
+.confirm-dialog-option {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, rgba(38, 36, 31, 0.03));
+  display: grid;
+  gap: 6px;
+}
+
+.confirm-dialog-option[hidden] {
+  display: none;
+}
+
+.confirm-dialog-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.confirm-dialog-checkbox input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--red-solid);
+}
+
+.confirm-dialog-option-detail,
+.confirm-dialog-option-hint {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-option-detail {
+  color: var(--muted-strong);
+}
+
+.confirm-dialog-option-hint {
+  color: var(--muted);
+}
+
 .danger-solid-btn {
   background: var(--red-solid);
   border: 1px solid var(--red-solid-border);

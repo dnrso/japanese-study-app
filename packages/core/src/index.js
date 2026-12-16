@@ -17,7 +17,16 @@ export * from "./noteQuiz.js";
 export * from "./wordInfo.js";
 // Weak-item stats (recordQuizStat / isWeakItem / weakItems) live in storage-core
 // so the storage adapter can write them; re-exported here for the app and tests.
-export { MASTERED_REVIEW, WEAK_ITEM_CORRECT_STREAK, recordQuizStat, isWeakItem, splitSentenceBlocks, weakItems } from "@nihongo-study/storage-core";
+export {
+  MASTERED_REVIEW,
+  WEAK_ITEM_CORRECT_STREAK,
+  formatLinkedItemsSummary,
+  isWeakItem,
+  linkedRegisteredItemsForDailyEntry,
+  recordQuizStat,
+  splitSentenceBlocks,
+  weakItems
+} from "@nihongo-study/storage-core";
 
 // Display-only copy of the AI 문장 분석 usage limits, for the client to show
 // alongside the AI checkbox (see apps/web/src/main.js). The limits are
