@@ -53,6 +53,7 @@ import {
 } from "./feedback.js";
 import { createPageRenderScheduler } from "./renderScheduler.js";
 import { createRouter } from "./router.js";
+import { createGlobalKeydownHandler } from "./globalShortcuts.js";
 import { createSettingsController } from "./settingsController.js";
 import { createNotesController } from "./notesController.js";
 import { createTodayController } from "./todayController.js";
@@ -827,37 +828,18 @@ async function handleBodyClick(event) {
   }
 }
 
-function handleGlobalKeydown(event) {
-  if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
-    const searchInputEl = byId("globalSearch");
-    if (event.target === searchInputEl ? searchInputEl.value : searchTerm) {
-      event.preventDefault();
-      clearSearch();
-      searchInputEl.focus();
-      return;
-    }
-  }
-  if (event.ctrlKey && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    byId("globalSearch").focus();
-  }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z"
-    && !document.querySelector("dialog[open]")
-    && !(currentPage() === "notes" && notesController.getView() === "edit")
-    && !event.target?.closest?.("input, textarea, select, [contenteditable='true']")) {
-    if (currentPage() === "review" && reviewController.hasUndo()) {
-      event.preventDefault();
-      reviewController.undoReviewInterval();
-    } else if (deleteUndoToken) {
-      event.preventDefault();
-      toast.triggerAction();
-    }
-  }
-  if (event.ctrlKey && event.key.toLowerCase() === "n" && !document.querySelector("dialog[open]")) {
-    event.preventDefault();
-    itemDialogs.openAddItemDialog("word");
-  }
-}
+const handleGlobalKeydown = createGlobalKeydownHandler({
+  hasOpenDialog: () => Boolean(document.querySelector("dialog[open]")),
+  getSearchInput: () => byId("globalSearch"),
+  getSearchTerm: () => searchTerm,
+  clearSearch,
+  isEditingNote: () => currentPage() === "notes" && notesController.getView() === "edit",
+  canUndoReview: () => currentPage() === "review" && reviewController.hasUndo(),
+  undoReview: () => reviewController.undoReviewInterval(),
+  hasDeleteUndo: () => Boolean(deleteUndoToken),
+  triggerDeleteUndo: () => toast.triggerAction(),
+  openAddWordDialog: () => itemDialogs.openAddItemDialog("word")
+});
 
 function renderAll() {
   renderScheduler.invalidateAll();
