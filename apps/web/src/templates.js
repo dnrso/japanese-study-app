@@ -49,7 +49,7 @@ export function renderAppShell(byId) {
           <span class="search-icon">${icon("search")}</span>
           <input id="globalSearch" placeholder="단어, 문장, 문법, 표현, 한자, 자료 검색" />
           <button class="search-clear" id="searchClearBtn" type="button" data-clear-search aria-label="검색 지우기" hidden>✕</button>
-          <span class="shortcut">Ctrl K</span>
+          <span class="shortcut">Ctrl F</span>
         </label>
 
         <div class="top-actions">
